@@ -5,6 +5,26 @@ import type { Request,Response,RequestHandler } from "express";
 import { AppError } from "../../common/errors/app-error.js";
 import { env } from "../../config/env.js";
 
+
+
+/**
+ * Handles PDF uploads using Multer with temporary local disk storage.
+ *
+ * This implementation is intentionally simplified for the current scope.
+ * In a production environment, the upload and document ingestion architecture
+ * would be designed around the application's scalability, security, and
+ * reliability requirements.
+ *
+ * A production implementation could use object storage (e.g., Amazon S3)
+ * with presigned uploads, malware scanning, and event-driven processing
+ * through EventBridge, SQS, or Lambda for asynchronous document extraction
+ * and ingestion.
+ *
+ * Temporary files are cleaned up after request processing, regardless
+ * of whether the operation succeeds or fails.
+ */
+
+
 export function uploader(directory:string, handle:(req:Request,res:Response,file:Express.Multer.File)=>Promise<void>): RequestHandler {
   const receive = multer({
     storage:multer.diskStorage({destination:directory, filename:(_req,_file,cb)=>cb(null,randomUUID())}),
