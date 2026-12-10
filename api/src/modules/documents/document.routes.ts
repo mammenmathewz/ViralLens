@@ -19,6 +19,9 @@ export function documentRoutes(service:DocumentService) {
     const document = await service.upload(owner(req),file,fields.parse(req.body),id);
     res.status(replace ? 200 : 201).json({success:true,data:{document}});
   });
+  routes.post("/:id/retry",validate(target,async ({params},req,res)=>{
+    res.json({success:true,data:{document:await service.retry(owner(req),params.id)}});
+  }));
   routes.post("/",upload(false));
   routes.put("/:id/replace",upload(true));
   routes.get("/",validate(listing,async ({query},req,res)=>{

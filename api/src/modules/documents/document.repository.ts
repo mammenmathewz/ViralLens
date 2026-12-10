@@ -7,7 +7,7 @@ const missing = () => new AppError(404, "DOCUMENT_NOT_FOUND", "Document not foun
 type Tx = Prisma.TransactionClient;
 type NewDocument = { id:string; userId:string; name:string; originalFilename:string; mimeType:string; sizeBytes:number; checksum:string; storageKey:string };
 
-async function locked<T>(userId: string, work: (tx: Tx) => Promise<T>) {
+export async function locked<T>(userId: string, work: (tx: Tx) => Promise<T>) {
   return prisma.$transaction(async tx => {
     await tx.$queryRaw`SELECT id FROM users WHERE id = ${userId}::uuid FOR UPDATE`;
     return work(tx);
@@ -19,9 +19,11 @@ async function mark(tx: Tx, userId: string, id: string) {
 }
 export class DocumentRepository {
   async details(userId:string,id:string) {
-    const row = await prisma.document.findUnique({ where:{id_userId:{id,userId}},select:metadata });
+    const row = await prisma.document.findUnique({ where:{id_userId:{id,userId}},select:{...metadata,embeddingModel:true,errorMessage:true} });
     if (!row) throw missing();
-    return row;
+    const {errorMessage,...doc}=row;
+    const notice=errorMessage && /^(Pages without extractable text: [0-9, ]+|(?:PDF|EMBEDDING|INGESTION|STORAGE)_[A-Z0-9_]+)$/.test(errorMessage)?errorMessage:null;
+    return {...doc,ingestionNotice:notice};
   }
   async list(userId:string,{page,limit,search,status}:Filters) {
     const where: Prisma.DocumentWhereInput = { userId,status };
@@ -48,6 +50,17 @@ export class DocumentRepository {
       }
       if (replace) await mark(tx,userId,replace);
       return tx.document.create({data:{...data,status:"PENDING",ingestionJob:{create:{status:"PENDING"}}},select:metadata});
+    });
+  }
+  retry(userId:string,id:string) {
+    return locked(userId,async tx=>{
+      const doc=await tx.document.findUnique({where:{id_userId:{id,userId}},select:{status:true}});
+      if(!doc) throw missing();
+      if(doc.status!=="FAILED") throw new AppError(409,"CONFLICT","Only failed documents can be retried");
+      const reset=await tx.ingestionJob.updateMany({where:{documentId:id,status:"FAILED"},data:{
+        status:"PENDING",attempts:0,availableAt:new Date(),errorMessage:null,claimToken:null,leaseUntil:null}});
+      if(!reset.count) throw new AppError(409,"CONFLICT","Job is ineligible for retry");
+      return tx.document.update({where:{id_userId:{id,userId}},data:{status:"PENDING",errorMessage:null},select:metadata});
     });
   }
   markDeleting(userId:string,id:string) {

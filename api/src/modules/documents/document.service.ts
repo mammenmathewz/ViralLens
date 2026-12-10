@@ -21,6 +21,7 @@ async function inspect(path:string) {
 type Upload = { path:string; originalname:string; size:number };
 export class DocumentService {
   constructor(private readonly repo:DocumentRepository, readonly storage:StorageProvider) {}
+  retry(owner:string,id:string) { return this.repo.retry(owner,id); }
   list(owner:string, filters:Filters) { return this.repo.list(owner,filters); }
   details(owner:string,id:string) { return this.repo.details(owner,id); }
   async upload(owner:string, file:Upload, options:{name?:string;allowDuplicateFilename:boolean}, replace?:string) {

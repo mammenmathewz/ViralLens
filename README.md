@@ -11,9 +11,9 @@ ViralLens includes a Next.js landing page, an Express authentication API and a s
 
 ## Prerequisites
 
-- Node.js 20.9+ and npm
+- Node.js 24 LTS and npm
 - Docker with the Compose plugin (for the local database)
-- Optional: Ollama installed on the host if you plan to add local model features
+- Local Ollama with the downloaded embedding model for ingestion
 
 ## Setup
 
@@ -37,11 +37,11 @@ The local Compose database uses `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWO
 
 ## Ollama
 
-`OLLAMA_BASE_URL=http://localhost:11434` is appropriate while the API runs on the host. The model variables are placeholders: install and select models yourself. If the API is containerized later, `localhost` will refer to that container; use a host-reachable address such as `http://host.docker.internal:11434` where supported, or the appropriate network hostname.
+`OLLAMA_BASE_URL` defaults to `http://localhost:11434` for a host API. The embedding client accepts loopback and `host.docker.internal` for a container reaching host Ollama. Run `ollama pull bge-m3:latest` if needed. Use locally downloaded models. Cloud-tagged models and HTTP redirects are rejected.
 
 ## Current limitations
 
-The UI is a landing page. Document processing and chat are future phases. Compose starts PostgreSQL only.
+The UI is a landing page. The API indexes uploaded PDFs. Retrieval and chat are future phases. Compose starts PostgreSQL only.
 
 ## Authentication
 
@@ -73,13 +73,45 @@ All routes below require the session cookie. Send the configured frontend Origin
 | PUT /api/documents/:id/replace | New document ID and pending job |
 | DELETE /api/documents/:id | 204 after permanent file and database cleanup |
 
-`STORAGE_PROVIDER=local` uses `STORAGE_TEMP_PATH=./storage/temporary` for multipart uploads and `STORAGE_LOCAL_PATH=./storage/documents` for private originals. Relative paths resolve from the repository root. Dedicate these directories to one API instance and one database on persistent storage. Restrict filesystem access to the service account and include both database and originals in coordinated backups. `MAX_UPLOAD_SIZE_MB` defaults to 25 MiB. The API checks the PDF signature and streams a SHA-256 hash. Full PDF parsing is deferred.
+`STORAGE_PROVIDER=local` uses `STORAGE_TEMP_PATH=./storage/temporary` for multipart uploads and `STORAGE_LOCAL_PATH=./storage/documents` for private originals. Relative paths resolve from the repository root. Dedicate these directories to one API instance and one database on persistent storage. Restrict filesystem access to the service account and include both database and originals in coordinated backups. `MAX_UPLOAD_SIZE_MB` defaults to 25 MiB. The API checks the PDF signature and streams a SHA-256 hash. The ingestion worker parses the PDF after upload.
 
 An identical checksum within one account returns 409 with the existing document metadata. A matching filename with different content returns 409 with the conflicting documents. Repeat POST with multipart field `allowDuplicateFilename=true` to keep both. Use PUT with a specific old ID to replace it. Filenames and checksums alone cannot establish whether different files are revisions of the same logical document.
 
 The API writes the validated file to a fresh, exclusive UUID path before starting a database transaction. A lock on the owner's user row serializes document mutations. The transaction checks conflicts, creates the new document and job, and, for replacement, marks the old document DELETING and cancels its job and lease. After commit the API removes the old PDF, then deletes conversations linked by a source or citation and deletes the document in a second transaction. Foreign keys cascade to dependent records. Future chat routes must block affected conversations while deletion is pending. An already authorized download may finish.
 
 Storage and PostgreSQL commit independently. Ordinary conflicts discard the staged file. On startup, before listening, the API clears UUID temporary files, removes UUID originals without a matching database key and retries DELETING records. After a cleanup failure, list documents to find the accepted replacement and retry DELETE on the old ID. The API does not roll back to the outdated file. Recovery covers interrupted processes. Disk loss or independently restored files and database may require backup recovery. Never share the storage directories across live instances or point an existing storage root at a different database.
+
+### Ingestion
+
+After storage reconciliation the API polls PostgreSQL for due PENDING jobs and expired PROCESSING leases. Worker slots use `SKIP LOCKED`, taking the owner lock first to coordinate with replacement and deletion. Each claim gets a fresh token and increments the attempt count. Heartbeats renew only an unexpired claim on an eligible document. Shutdown stops polling and cancels processing before Prisma disconnects. Interrupted jobs become eligible after lease expiry.
+
+PDF.js extracts native text page by page in a terminable Node worker thread. Nearby baselines form rows. Horizontal gaps identify candidate cells. Consecutive rows with matching column starts become tables. Other rows retain line and paragraph breaks, with uncertain separated cells marked in chunk metadata. The first aligned row supplies the repeated header when it fits. Columnar prose can resemble tables. Rotations, merged cells and multi-column reading order may be inaccurate. Tables spanning pages are processed separately. Image-only PDFs fail with an OCR-required notice. For partially scanned or empty pages, document details list page numbers without extractable text.
+
+Chunks follow block and page boundaries with zero-based indexes and one-based inclusive page references. Oversized text splits at sentence boundaries, words and finally Unicode code points. Whole trailing words overlap when space permits. Token counts are conservative UTF-8 byte estimates, so ordinary English chunks are generally smaller than 500 actual tokens. Ollama receives batches through `POST /api/embed` with truncation disabled. Each input requires one finite, nonzero 1024-dimensional vector.
+
+| Configuration | Default |
+| --- | --- |
+| INGESTION_WORKER_ENABLED / INGESTION_WORKER_CONCURRENCY | true / 1 (maximum 4) |
+| INGESTION_POLL_INTERVAL_MS | 2000 |
+| INGESTION_LEASE_DURATION_MS / INGESTION_HEARTBEAT_INTERVAL_MS | 120000 / 30000 |
+| CHUNK_TARGET_TOKENS / CHUNK_OVERLAP_TOKENS | 500 / 75 estimated tokens |
+| MAX_PDF_PAGES | 500 |
+| OLLAMA_EMBEDDING_MODEL / OLLAMA_EMBEDDING_DIMENSIONS | bge-m3:latest / 1024 |
+| OLLAMA_EMBEDDING_BATCH_SIZE / OLLAMA_REQUEST_TIMEOUT_MS | 8 / 120000 |
+
+Each extraction is bounded to 60 seconds, 64 MiB of PDF bytes, 256 MiB of worker old-generation heap, 200,000 text items, 25,000 positioned items per page, two million extracted characters and 2,048 chunks per document. The heap limit does not cap native process memory. The final transaction inserts parameterized pgvector rows in groups of 32, records the page count and model, and updates READY and COMPLETED together. It rechecks the token, lifecycle and database-clock lease after insertion. An in-flight read or Ollama request may finish before cancellation arrives. Fencing prevents its results from restoring a deleted or replaced document.
+
+Transient failures return the job to PENDING with exponential backoff from one second to one minute. Invalid PDFs, input limits and invalid vectors fail immediately. Exhausted attempts, including an expired final lease, leave the document FAILED. Inspect `GET /api/documents/:id` for status, `pageCount`, `embeddingModel` and a sanitized `ingestionNotice`. An authenticated owner can send `POST /api/documents/:id/retry` with the configured Origin to reset a FAILED job and reuse its original file.
+
+### Verifying ingestion
+
+`npm test -w @virallens/api` runs synthetic PDF, chunking, embedding-contract and authentication tests. With `RUN_DOCUMENT_DB_TESTS=1`, the disposable PostgreSQL tests exercise locks, leases, retries, deletion, transaction rollback and cosine distance using deterministic vectors. To include a real local Ollama check, run the following in PowerShell. This starts the HTTP app and worker against the disposable database, signs up, uploads a synthetic table PDF, polls for READY, checks the chunks and vectors, and deletes the document.
+
+```powershell
+$env:RUN_DOCUMENT_DB_TESTS='1'
+$env:RUN_LIVE_OLLAMA='1'
+npm test -w @virallens/api
+```
 
 ### Document integration tests
 

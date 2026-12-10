@@ -4,7 +4,25 @@ import { z } from "zod";
 
 config({ path: fileURLToPath(new URL("../../../.env", import.meta.url)), quiet: true });
 const seconds = { s: 1, m: 60, h: 3600, d: 86400 } as const;
+const integer=(min:number,max:number,fallback:number)=>z.coerce.number().int().min(min).max(max).default(fallback);
 const parsed = z.object({
+  OLLAMA_BASE_URL:z.url().default("http://localhost:11434").refine(s=>{
+    if(!URL.canParse(s)) return false;
+    const u=new URL(s);
+    return ["http:","https:"].includes(u.protocol) && ["localhost","127.0.0.1","[::1]","host.docker.internal"].includes(u.hostname) && !u.username && !u.password;
+  }),
+  OLLAMA_EMBEDDING_MODEL:z.string().trim().min(1).refine(s=>!/(?:-|:)cloud(?:$|:)/i.test(s)).default("bge-m3:latest"),
+  OLLAMA_EMBEDDING_DIMENSIONS:integer(1024,1024,1024),
+  OLLAMA_EMBEDDING_BATCH_SIZE:integer(1,32,8),
+  OLLAMA_REQUEST_TIMEOUT_MS:integer(1,600000,120000),
+  INGESTION_WORKER_ENABLED:z.enum(["true","false"]).default("true").transform(v=>v==="true"),
+  INGESTION_WORKER_CONCURRENCY:integer(1,4,1),
+  INGESTION_POLL_INTERVAL_MS:integer(50,60000,2000),
+  INGESTION_LEASE_DURATION_MS:integer(100,600000,120000),
+  INGESTION_HEARTBEAT_INTERVAL_MS:integer(10,300000,30000),
+  CHUNK_TARGET_TOKENS:integer(16,4096,500),
+  CHUNK_OVERLAP_TOKENS:integer(0,4095,75),
+  MAX_PDF_PAGES:integer(1,2000,500),
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   API_PORT: z.coerce.number().int().min(1).max(65535).default(4000),
   STORAGE_PROVIDER: z.literal("local").default("local"),
@@ -18,6 +36,7 @@ const parsed = z.object({
     .pipe(z.number().int().positive().max(2147483647)),
   FRONTEND_URL: z.url({ protocol: /^https?$/ }).default("http://localhost:3000")
     .refine(s => URL.canParse(s) && new URL(s).origin === s),
-}).safeParse(process.env);
+}).refine(e=>e.INGESTION_HEARTBEAT_INTERVAL_MS<e.INGESTION_LEASE_DURATION_MS,{path:["INGESTION_HEARTBEAT_INTERVAL_MS"]})
+  .refine(e=>e.CHUNK_OVERLAP_TOKENS<e.CHUNK_TARGET_TOKENS,{path:["CHUNK_OVERLAP_TOKENS"]}).safeParse(process.env);
 if (!parsed.success) throw new Error("Invalid API configuration: " + parsed.error.issues.map(i => i.path.join(".")).join(", "));
 export const env = parsed.data;

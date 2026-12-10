@@ -59,6 +59,8 @@ test("document lifecycle on PostgreSQL", {skip:process.env.RUN_DOCUMENT_DB_TESTS
     await prisma.user.create({data:{id,email:id+"@example.com",name:"Test",passwordHash:"unused"}});
     return {id,cookie:cookieName+"="+issueToken(id)};
   }
+  const {ingestionChecks}=await import("./ingestion-db.js");
+  await ingestionChecks(t,new URL(endpoint).origin,storage);
   const a = await account(), b = await account();
   function request(method:string,path="",cookie=a.cookie,body?:FormData,from=origin) {
     return fetch(endpoint+path,{method,headers:{cookie,origin:from},body});
