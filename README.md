@@ -41,7 +41,7 @@ The local Compose database uses `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWO
 
 ## Current limitations
 
-The UI is a landing page. The API indexes uploaded PDFs. Retrieval and chat are future phases. Compose starts PostgreSQL only.
+The UI is a landing page. The API indexes uploaded PDFs and provides internal evidence retrieval for future chat integration. Compose starts PostgreSQL only.
 
 ## Authentication
 
@@ -112,6 +112,37 @@ $env:RUN_DOCUMENT_DB_TESTS='1'
 $env:RUN_LIVE_OLLAMA='1'
 npm test -w @virallens/api
 ```
+
+### Internal retrieval and evidence selection
+
+Call `RetrievalService.retrieve({userId, question, documentIds?}, signal?, requestId?)` from trusted backend code. Supply the user ID from the authenticated request context. Omitting the selection searches eligible owned documents. An explicit selection accepts 1–64 UUID entries and deduplicates them. An invalid selection fails as a whole. Foreign and missing IDs share the same 404. Owned documents that are unavailable or indexed with another model return 409.
+
+The service embeds the normalized question once with the ingestion model. Two parameterized PostgreSQL queries rank chunks by exact pgvector cosine distance and lexical relevance. Both join on document ID and owner and restrict the owner, READY status, active model and optional selection before ordering and limiting candidates. Full-text search uses the PostgreSQL `simple` configuration. Unicode words, identifiers and decimal values become plain terms. The query combines them with OR after removing frequent English question words, so missing a word does not eliminate a candidate. This strategy has limited support for morphology, synonyms, languages without whitespace, and questions involving negation. No full-text or approximate vector index exists in the current migrations. Computing both rankings on demand suits assignment-sized collections and will need profiling as they grow.
+
+Reciprocal Rank Fusion adds `1 / (k + rank)` for each list containing a chunk, using one-based ranks and the chunk UUID to break ties. Each candidate keeps its original ranks and scores. Eligibility requires either a match for all retained lexical terms or cosine similarity at least `RETRIEVAL_MIN_SIMILARITY` (default 0.55 for local BGE-M3). Fused scores order eligible evidence. The cutoff was tuned on the small fixture below: two irrelevant queries peaked at 0.248 and 0.300, the largest off-target score in the initial positives was 0.529, and a useful holiday paraphrase scored 0.567. All-term matches can still be incidental, and a lower-scoring paraphrase can be answerable. Recalibrate on held-out examples from the deployment domain.
+
+| Setting | Default |
+| --- | --- |
+| RETRIEVAL_VECTOR_TOP_K / RETRIEVAL_KEYWORD_TOP_K | 20 / 20 candidates |
+| RETRIEVAL_FINAL_TOP_K / RETRIEVAL_RRF_K | 6 evidence chunks / 60 |
+| RETRIEVAL_MAX_CONTEXT_TOKENS | 3000 estimated tokens |
+| RETRIEVAL_MAX_QUERY_LENGTH | 2000 UTF-16 code units before normalization |
+
+Immediately before building the result, the service rereads candidate chunk IDs under the original SQL scope and discards missing or changed content. Evidence includes complete chunk text, original page range, type, document name and IDs, retrieval signals, and a request-local label such as S1. The context builder skips repeats, same-page contained excerpts and whole chunks that exceed the remaining budget. It counts UTF-8 bytes for the exact JSON-lines context, including source labels, names, escaping and line separators. This keeps rows and headers intact and yields a conservative token estimate. Treat source text and display names as untrusted input. Future answer generation must delimit those fields and revalidate source eligibility under the owner lifecycle lock before committing or releasing an answer. A deletion can happen immediately after retrieval's final read.
+
+An empty eligible set yields `NO_EVIDENCE`. Embedding and database failures surface as errors. `EVIDENCE_FOUND` only means that usable candidates were selected. Logs record timing and counts; questions, vectors and constructed context are excluded.
+
+### Retrieval evaluation
+
+Use the PowerShell test command above with both opt-in variables. The suite creates a disposable database, uploads synthetic PDFs through the authenticated API, waits for local BGE-M3 ingestion, and runs retrieval directly. Fixtures and expected document/page pairs are in `api/tests/retrieval-fixtures.ts`. The corpus includes a leave policy, a two-page travel table, fault codes, a garden document and a separate user's private document.
+
+| Method | Expected page in top 6 (7 supported questions) | Mean reciprocal rank at 6 | Empty result (2 unsupported questions) |
+| --- | ---: | ---: | ---: |
+| Raw semantic ranking | 7/7 | 0.929 | 0/2 |
+| Raw lexical ranking | 4/7 | 0.571 | 2/2 |
+| Hybrid selected evidence | 6/7 | 0.857 | 2/2 |
+
+The authenticated owner's four PDFs yielded five chunks, so raw semantic top-6 recall includes every eligible chunk. Two holiday paraphrases had no lexical matches and yielded the correct policy page through semantic matching. The hybrid policy abstained on “Is there an annual rollover allowance for PTO?” even though the leave policy supported it. The numeric query returned “Regional | 74.25 EUR” from page 2. The unsupported physics question and a question targeting the other user's vault both returned no evidence. These results describe the calibration fixture; they are not a held-out benchmark.
 
 ### Document integration tests
 

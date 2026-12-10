@@ -6,6 +6,13 @@ config({ path: fileURLToPath(new URL("../../../.env", import.meta.url)), quiet: 
 const seconds = { s: 1, m: 60, h: 3600, d: 86400 } as const;
 const integer=(min:number,max:number,fallback:number)=>z.coerce.number().int().min(min).max(max).default(fallback);
 const parsed = z.object({
+  RETRIEVAL_VECTOR_TOP_K:integer(1,100,20),
+  RETRIEVAL_KEYWORD_TOP_K:integer(1,100,20),
+  RETRIEVAL_FINAL_TOP_K:integer(1,50,6),
+  RETRIEVAL_RRF_K:integer(1,1000,60),
+  RETRIEVAL_MAX_CONTEXT_TOKENS:integer(32,64000,3000),
+  RETRIEVAL_MAX_QUERY_LENGTH:integer(1,4000,2000),
+  RETRIEVAL_MIN_SIMILARITY:z.coerce.number().min(0).max(1).default(0.55),
   OLLAMA_BASE_URL:z.url().default("http://localhost:11434").refine(s=>{
     if(!URL.canParse(s)) return false;
     const u=new URL(s);
@@ -36,7 +43,8 @@ const parsed = z.object({
     .pipe(z.number().int().positive().max(2147483647)),
   FRONTEND_URL: z.url({ protocol: /^https?$/ }).default("http://localhost:3000")
     .refine(s => URL.canParse(s) && new URL(s).origin === s),
-}).refine(e=>e.INGESTION_HEARTBEAT_INTERVAL_MS<e.INGESTION_LEASE_DURATION_MS,{path:["INGESTION_HEARTBEAT_INTERVAL_MS"]})
+}).refine(e=>e.RETRIEVAL_FINAL_TOP_K<=e.RETRIEVAL_VECTOR_TOP_K+e.RETRIEVAL_KEYWORD_TOP_K,{path:["RETRIEVAL_FINAL_TOP_K"]})
+  .refine(e=>e.INGESTION_HEARTBEAT_INTERVAL_MS<e.INGESTION_LEASE_DURATION_MS,{path:["INGESTION_HEARTBEAT_INTERVAL_MS"]})
   .refine(e=>e.CHUNK_OVERLAP_TOKENS<e.CHUNK_TARGET_TOKENS,{path:["CHUNK_OVERLAP_TOKENS"]}).safeParse(process.env);
 if (!parsed.success) throw new Error("Invalid API configuration: " + parsed.error.issues.map(i => i.path.join(".")).join(", "));
 export const env = parsed.data;

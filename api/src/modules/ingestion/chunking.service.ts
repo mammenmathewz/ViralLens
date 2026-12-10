@@ -4,8 +4,7 @@ import {
   type Extracted,
 } from "./ingestion.types.js";
 
-// UTF-8 byte count is a deliberately conservative budget for multilingual input.
-const cost = (s: string) => Buffer.byteLength(s);
+import { estimateTokens as cost } from "../../common/utils/token-estimate.js";
 function split(text: string, budget: number): string[] {
   const pieces: string[] = [];
   let current = "";

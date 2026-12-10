@@ -61,6 +61,8 @@ test("document lifecycle on PostgreSQL", {skip:process.env.RUN_DOCUMENT_DB_TESTS
   }
   const {ingestionChecks}=await import("./ingestion-db.js");
   await ingestionChecks(t,new URL(endpoint).origin,storage);
+  const {retrievalChecks}=await import("./retrieval-db.js");
+  await retrievalChecks(t,new URL(endpoint).origin,storage);
   const a = await account(), b = await account();
   function request(method:string,path="",cookie=a.cookie,body?:FormData,from=origin) {
     return fetch(endpoint+path,{method,headers:{cookie,origin:from},body});
