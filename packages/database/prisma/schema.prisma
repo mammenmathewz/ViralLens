@@ -1,11 +1,248 @@
+
 generator client {
   provider = "prisma-client"
-  output   = "../src/generated/prisma"
+  output   = "../generated/prisma"
 }
 
 datasource db {
-  provider   = "postgresql"
-  // The connection URL is configured in prisma7.config.ts.
+  provider = "postgresql"
 }
 
-// Application models will be added incrementally.
+// ==========================================
+// ENUMS
+// ==========================================
+
+enum DocumentStatus {
+  PENDING
+  PROCESSING
+  READY
+  FAILED
+  DELETING
+}
+
+enum ChunkType {
+  TEXT
+  TABLE
+  MIXED
+}
+
+enum JobStatus {
+  PENDING
+  PROCESSING
+  COMPLETED
+  FAILED
+  CANCELLED
+}
+
+enum MessageRole {
+  USER
+  ASSISTANT
+}
+
+enum AnswerStatus {
+  ANSWERED
+  INSUFFICIENT_EVIDENCE
+  FAILED
+}
+
+// ==========================================
+// USER
+// ==========================================
+
+model User {
+  id           String @id @default(uuid()) @db.Uuid
+  name         String
+  email        String @unique
+  passwordHash String
+
+  documents     Document[]
+  conversations Conversation[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("users")
+}
+
+// ==========================================
+// DOCUMENT
+// ==========================================
+
+model Document {
+  id     String @id @default(uuid()) @db.Uuid
+  userId String @db.Uuid
+
+  name             String
+  originalFilename String
+  storageKey       String @unique
+  mimeType         String
+  sizeBytes        Int
+  checksum         String
+
+  status         DocumentStatus @default(PENDING)
+  pageCount      Int?
+  embeddingModel String?
+  errorMessage   String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  chunks         DocumentChunk[]
+  ingestionJob   IngestionJob?
+  messageSources MessageSource[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([id, userId])
+  @@index([userId, status])
+  @@index([userId, checksum])
+  @@index([userId, originalFilename])
+  @@map("documents")
+}
+
+// ==========================================
+// DOCUMENT CHUNK
+// ==========================================
+
+model DocumentChunk {
+  id         String @id @default(uuid()) @db.Uuid
+  documentId String @db.Uuid
+  userId     String @db.Uuid
+
+  content    String @db.Text
+  chunkIndex Int
+  pageStart  Int
+  pageEnd    Int
+  tokenCount Int
+
+  type     ChunkType @default(TEXT)
+  metadata Json?
+
+  embedding Unsupported("vector(1024)")
+
+  document Document @relation(fields: [documentId, userId], references: [id, userId], onDelete: Cascade)
+
+  citations Citation[]
+
+  createdAt DateTime @default(now())
+
+  @@unique([id, userId])
+  @@unique([documentId, chunkIndex])
+  @@index([userId])
+  @@map("document_chunks")
+}
+
+// ==========================================
+// INGESTION JOB
+// ==========================================
+
+model IngestionJob {
+  id         String @id @default(uuid()) @db.Uuid
+  documentId String @unique @db.Uuid
+
+  status JobStatus @default(PENDING)
+
+  attempts    Int @default(0)
+  maxAttempts Int @default(3)
+
+  claimToken String? @db.Uuid
+  leaseUntil DateTime?
+
+  errorMessage String?
+  availableAt  DateTime @default(now())
+
+  document Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([status, availableAt])
+  @@index([status, leaseUntil])
+  @@map("ingestion_jobs")
+}
+
+// ==========================================
+// CONVERSATION
+// ==========================================
+
+model Conversation {
+  id     String @id @default(uuid()) @db.Uuid
+  userId String @db.Uuid
+
+  title String @default("New conversation")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  messages Message[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([id, userId])
+  @@index([userId, updatedAt])
+  @@map("conversations")
+}
+
+// ==========================================
+// MESSAGE
+// ==========================================
+
+model Message {
+  id             String @id @default(uuid()) @db.Uuid
+  conversationId String @db.Uuid
+  userId         String @db.Uuid
+
+  role         MessageRole
+  content      String @db.Text
+  answerStatus AnswerStatus?
+
+  conversation Conversation @relation(fields: [conversationId, userId], references: [id, userId], onDelete: Cascade)
+
+  citations Citation[]
+  sources   MessageSource[]
+
+  createdAt DateTime @default(now())
+
+  @@unique([id, userId])
+  @@index([conversationId, createdAt])
+  @@map("messages")
+}
+
+// ==========================================
+// CITATION
+// ==========================================
+
+model Citation {
+  id        String @id @default(uuid()) @db.Uuid
+  messageId String @db.Uuid
+  chunkId   String @db.Uuid
+  userId    String @db.Uuid
+
+  position Int
+
+  message Message @relation(fields: [messageId, userId], references: [id, userId], onDelete: Cascade)
+
+  chunk DocumentChunk @relation(fields: [chunkId, userId], references: [id, userId], onDelete: Cascade)
+
+  @@unique([messageId, position])
+  @@index([chunkId])
+  @@map("citations")
+}
+
+// ==========================================
+// MESSAGE SOURCE
+// ==========================================
+
+model MessageSource {
+  messageId  String @db.Uuid
+  documentId String @db.Uuid
+  userId     String @db.Uuid
+
+  message Message @relation(fields: [messageId, userId], references: [id, userId], onDelete: Cascade)
+
+  document Document @relation(fields: [documentId, userId], references: [id, userId], onDelete: Cascade)
+
+  @@id([messageId, documentId])
+  @@index([documentId])
+  @@map("message_sources")
+}
