@@ -141,27 +141,27 @@ test("prompt boundaries and budget preserve whole untrusted table content", () =
   assert.equal(p.messages.length, 2);
   assert.ok(!p.messages[0].content.includes("BAD"));
   assert.deepEqual(JSON.parse(p.messages[1].content).sources, [
-    { label: "S1", text: injected.content },
-    { label: "S2", text: b.content },
+    { label: "S1", documentName: a.documentName, pages: [1, 1], type: "TEXT", text: injected.content },
+    { label: "S2", documentName: b.documentName, pages: [2, 2], type: "TABLE", text: b.content },
   ]);
   assert.ok(!JSON.stringify(p.messages).includes(a.documentId));
   assert.deepEqual(
     buildPrompt(
       "question",
-      [{ ...a, content: "x".repeat(10000) }, b],
+      [{ ...a, content: "x".repeat(30000) }, b],
       4096,
       512,
     ).evidence,
     [b],
   );
   assert.throws(
-    () => buildPrompt("x".repeat(5000), [a], 4096, 512),
+    () => buildPrompt("x".repeat(15000), [a], 4096, 512),
     /CONTEXT_LIMIT/,
   );
 });
 test("oversized generated text is rejected", async () =>
   assert.equal(
-    (await invoke(answered("X".repeat(512) + " [S1]"))).status,
+    (await invoke(answered("X".repeat(65536) + " [S1]"))).status,
     "FAILED",
   ));
 test("deleted and replaced evidence invalidate the whole answer even when uncited", async () => {

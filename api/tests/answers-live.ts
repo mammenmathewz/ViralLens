@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import type { TestContext } from "node:test";
 import { AnswerService } from "../src/modules/answers/answer.service.js";
+import { RetrievalService } from "../src/modules/retrieval/retrieval.service.js";
 import { questions } from "./retrieval-fixtures.js";
 
 export async function evaluateAnswers(
@@ -9,7 +10,9 @@ export async function evaluateAnswers(
   ids: Map<string, string>,
   injectionId: string,
 ) {
-  const service = new AnswerService();
+  for (const mode of ["adaptive", "hybrid"] as const) {
+  const service = new AnswerService(new RetrievalService(undefined, undefined, mode));
+  let passed = 0, total = 0;
   for (const [scenario, question, id, expected] of [
     ["direct", questions[0].text, ids.get("policy")!, /\b(five|5)\b/i],
     ["paraphrase", questions[1].text, ids.get("policy")!, /\b(five|5)\b/i],
@@ -51,9 +54,12 @@ export async function evaluateAnswers(
       );
     assert.ok(r.citations.every((c) => c.documentId === id));
     if (r.status !== "ANSWERED") assert.deepEqual(r.citations, []);
+    total++;
+    if (expectedOutcome) passed++;
     // Report observed model quality separately from the service's safety invariants.
     t.diagnostic(
       JSON.stringify({
+        mode,
         scenario,
         status: r.status,
         category: r.status === "FAILED" ? r.category : undefined,
@@ -64,6 +70,8 @@ export async function evaluateAnswers(
       }),
     );
   }
+  t.diagnostic(`Answer quality (${mode}): ${passed}/${total}`);
+  if (process.env.STRICT_ANSWER_QUALITY === "1") assert.equal(passed, total);
   await assert.rejects(
     service.generate({
       userId,
@@ -72,4 +80,5 @@ export async function evaluateAnswers(
     }),
     { status: 404 },
   );
+  }
 }

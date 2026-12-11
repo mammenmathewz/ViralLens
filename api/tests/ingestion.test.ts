@@ -113,3 +113,24 @@ test("embedding contract, malformed vectors, timeout and cancellation", async ()
   await assert.rejects(waiting.embed(["a"], signal), /EMBEDDING_UNAVAILABLE/);
   await assert.rejects(waiting.embed(["a"], AbortSignal.abort()));
 });
+
+ test("adjacent text blocks preserve heading and wrapped content", () => {
+  const chunks = chunkDocument({ pages: [[
+    { type: "TEXT", lines: ["TECHNICAL SKILLS"] },
+    { type: "TEXT", lines: ["Security: Zero", "Trust"] },
+    { type: "TEXT", lines: ["Backend: TypeScript"] },
+  ]], emptyPages: [] }, 500, 75);
+  assert.equal(chunks.length, 1);
+  assert.match(chunks[0].content, /TECHNICAL SKILLS[\s\S]*Zero\s+Trust[\s\S]*TypeScript/);
+});
+
+test("overlap does not begin in the middle of a heading", () => {
+  const heading = "TECHNICAL SKILLS";
+  const chunks = chunkDocument({ pages: [[{ type: "TEXT", lines: [
+    heading, "Backend development with TypeScript and PostgreSQL.",
+    "Cloud infrastructure with Docker and AWS.",
+    "Observability with metrics and traces.",
+  ] }]], emptyPages: [] }, 30, 8);
+  assert.ok(chunks.length > 1);
+  assert.ok(chunks.every(c => !c.content.startsWith("SKILLS")));
+});

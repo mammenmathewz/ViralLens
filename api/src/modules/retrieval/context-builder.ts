@@ -4,6 +4,7 @@ export function buildContext(
   rows: Ranked[],
   limit: number,
   budget: number,
+  complete = false,
 ): RetrievalResult {
   const evidence: RetrievalResult["evidence"] = [];
   const seen = new Set<string>();
@@ -12,9 +13,9 @@ export function buildContext(
   for (const chunk of rows) {
     const normalized = chunk.content.trim().replace(/\s+/gu, " ");
     const canonical = `${chunk.documentId}:${chunk.pageStart}:${chunk.pageEnd}:${normalized}`;
-    if (!normalized || seen.has(canonical)) continue;
+    if (!normalized || (!complete && seen.has(canonical))) continue;
     if (
-      evidence.some(
+      !complete && evidence.some(
         (e) =>
           e.documentId === chunk.documentId &&
           e.pageStart === chunk.pageStart &&
@@ -38,6 +39,7 @@ export function buildContext(
     if (evidence.length === limit) break;
   }
   return {
+    strategy: complete ? "FULL_CONTEXT" : "HYBRID",
     evidence,
     sourceDocumentIds: [...new Set(evidence.map((c) => c.documentId))],
     context: parts.join("\n"),

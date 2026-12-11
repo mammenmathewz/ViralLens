@@ -1,3 +1,4 @@
+import { estimateTokens } from "../src/common/utils/token-estimate.js";
 import type { TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -25,7 +26,7 @@ export async function retrievalChecks(
     v = Array(1024).fill(0);
   v[0] = 1;
   const client = { embed: async () => [v] };
-  const service = new RetrievalService(repo, client);
+  const service = new RetrievalService(repo, client, "hybrid");
   const user = async () =>
     prisma.user.create({
       data: {
@@ -107,6 +108,12 @@ export async function retrievalChecks(
         [own],
       );
       const second = await seed(a.id, "READY");
+      const adaptive = new RetrievalService(repo, { embed: async () => { throw Error("must not embed small scope"); } });
+      const full = await adaptive.retrieve({ ...scope, documentIds: [own, second] });
+      assert.equal(full.strategy, "FULL_CONTEXT");
+      assert.equal(full.evidence.length, 2);
+      assert.deepEqual(new Set(full.sourceDocumentIds), new Set([own, second]));
+      await assert.rejects(adaptive.retrieve({ ...scope, documentIds: [foreign] }), { status: 404 });
       assert.deepEqual(
         (await service.retrieve({ ...scope, documentIds: [second] }))
           .sourceDocumentIds,
@@ -124,7 +131,7 @@ export async function retrievalChecks(
         },
       ])
         await assert.rejects(
-          new RetrievalService(repo, { embed }).retrieve(scope),
+          new RetrievalService(repo, { embed }, "hybrid").retrieve(scope),
           { code: "RETRIEVAL_UNAVAILABLE" },
         );
       class Broken extends RetrievalRepository {
@@ -133,7 +140,7 @@ export async function retrievalChecks(
         }
       }
       await assert.rejects(
-        new RetrievalService(new Broken(), client).retrieve(scope),
+        new RetrievalService(new Broken(), client, "hybrid").retrieve(scope),
         { code: "RETRIEVAL_UNAVAILABLE" },
       );
       await phase.test("answer generation rejects sources deleted or replaced before release",async()=>{
@@ -158,7 +165,7 @@ export async function retrievalChecks(
       }
       assert.equal(
         (
-          await new RetrievalService(new ConcurrentDelete(), client).retrieve({
+          await new RetrievalService(new ConcurrentDelete(), client, "hybrid").retrieve({
             ...scope,
             documentIds: [own],
           })
@@ -200,7 +207,7 @@ export async function retrievalChecks(
     );
     assert.equal(
       result.estimatedContextTokens,
-      Buffer.byteLength(result.context),
+      estimateTokens(result.context),
     );
     assert.equal(result.evidence[0].content, src.content);
     assert.equal(result.evidence[0].pageStart, 3);
@@ -236,7 +243,7 @@ export async function retrievalChecks(
         other = await account();
       const api = base + "/api/documents",
         ollama = new OllamaClient(),
-        real = new RetrievalService(repo, ollama);
+        real = new RetrievalService(repo, ollama, "hybrid");
       const worker = new IngestionWorker(
         new IngestionService(new IngestionRepository(), storage),
       );

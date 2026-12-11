@@ -81,6 +81,18 @@ export class RetrievalRepository {
       ${fromEligible(scope)} AND ${text} @@ (SELECT q FROM query)
       ORDER BY "lexicalScore" DESC,c.id LIMIT ${env.RETRIEVAL_KEYWORD_TOP_K}`;
   }
+  // Bound both row count and bytes before returning document content to Node.
+  async complete(scope: Scope, maxRows = 32): Promise<Source[]> {
+    return this.db.$queryRaw<Source[]>`WITH bounded AS (
+      SELECT ${columns} ${fromEligible(scope)}
+      ORDER BY c."documentId", c."chunkIndex" LIMIT ${maxRows + 1}
+    ), fits AS (
+      SELECT count(*) <= ${maxRows} AND
+        coalesce(sum(octet_length(content) + octet_length("documentName")), 0) <= 49152 AS ok
+      FROM bounded
+    ) SELECT bounded.* FROM bounded CROSS JOIN fits WHERE fits.ok
+      ORDER BY "documentId", "chunkIndex"`;
+  }
   async current(scope: Scope, ids: string[]) {
     if (!ids.length) return [];
     return this.db.$queryRaw<

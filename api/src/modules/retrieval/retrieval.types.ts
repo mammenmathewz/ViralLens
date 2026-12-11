@@ -27,6 +27,7 @@ export interface RetrievalInput {
   documentIds?: string[];
 }
 export interface RetrievalResult {
+  strategy?: "FULL_CONTEXT" | "HYBRID";
   evidence: (Ranked & { label: string })[];
   sourceDocumentIds: string[];
   estimatedContextTokens: number;

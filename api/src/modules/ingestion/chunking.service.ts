@@ -17,15 +17,12 @@ function split(text: string, budget: number): string[] {
       current += word;
       continue;
     }
-    let bytes = 0;
     for (const ch of word) {
-      if (bytes + cost(ch) > budget) {
+      if (cost(current + ch) > budget && current) {
         if (current.trim()) pieces.push(current.trim());
         current = "";
-        bytes = 0;
       }
       current += ch;
-      bytes += cost(ch);
     }
   }
   if (current.trim()) pieces.push(current.trim());
@@ -85,11 +82,11 @@ export function chunkDocument(
               throw new IngestionError("PDF_CHUNK_LIMIT");
             if (body && cost(body) + 1 + cost(part) > budget) {
               emit();
-              const words = body.split(/\s+/);
+              const words = body.split("\n");
               let tail = "";
               if (block.type === "TEXT")
                 for (let i = words.length - 1; i >= 0; i--) {
-                  const candidate = tail ? words[i] + " " + tail : words[i];
+                  const candidate = tail ? words[i] + "\n" + tail : words[i];
                   if (
                     cost(candidate) > overlap ||
                     cost(candidate) + 1 + cost(part) > budget

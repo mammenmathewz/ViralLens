@@ -8,6 +8,8 @@ import {
 import { RetrievalRepository } from "./retrieval.repository.js";
 import { lexicalTerms, retrievalInput } from "./retrieval.schema.js";
 import { fuse } from "./rank-fusion.js";
+import { buildPrompt } from "../answers/prompt-builder.js";
+import { GenerationError } from "../answers/answer.types.js";
 import { buildContext } from "./context-builder.js";
 import type { RetrievalInput } from "./retrieval.types.js";
 
@@ -15,6 +17,7 @@ export class RetrievalService {
   constructor(
     private readonly repo = new RetrievalRepository(),
     private readonly client: Pick<OllamaClient, "embed"> = new OllamaClient(),
+    private readonly mode: "adaptive" | "hybrid" = "adaptive",
   ) {}
   async retrieve(
     input: RetrievalInput,
@@ -46,6 +49,28 @@ export class RetrievalService {
         !/[\p{L}\p{N}]/u.test(scope.question)
       )
         return empty;
+      if (this.mode === "adaptive") {
+        const rows = await this.repo.complete(scope);
+        signal.throwIfAborted();
+        if (rows.length && (scope.documentIds === undefined ||
+            scope.documentIds.every(id => rows.some(row => row.documentId === id)))) {
+          const full = buildContext(rows.map(row => ({ ...row, fusionScore: 0 })),
+            rows.length, env.ANSWER_CONTEXT_WINDOW - env.ANSWER_MAX_OUTPUT_TOKENS, true);
+          if (full.evidence.length === rows.length) {
+            try {
+              const prompt = buildPrompt(scope.question, full.evidence,
+                env.ANSWER_CONTEXT_WINDOW, env.ANSWER_MAX_OUTPUT_TOKENS);
+              if (prompt.evidence.length === rows.length) {
+                stats.selected = rows.length;
+                stats.estimatedContextTokens = full.estimatedContextTokens;
+                return full;
+              }
+            } catch (error) {
+              if (!(error instanceof GenerationError) || error.category !== "CONTEXT_LIMIT") throw error;
+            }
+          }
+        }
+      }
       const before = Date.now();
       let embedding: number[];
       try {
