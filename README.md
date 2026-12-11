@@ -55,34 +55,7 @@ ViralLens supports two database configurations:
 
 Both options use the same application code and database migrations.
 
-## Prerequisites
 
-- Node.js 24 LTS and npm.
-- Docker with the Compose plugin, or an existing PostgreSQL installation with pgvector enabled.
-- Ollama installed and running locally.
-- The following Ollama models downloaded:
-
-| Model | Purpose | Approximate Size |
-|---|---|---|
-| `bge-m3:latest` | Document and query embeddings (1024 dimensions) | 1.2 GB |
-| `qwen2.5:3b` | Answer generation and structured claim extraction | 1.9 GB |
-
-Download the required models:
-
-```bash
-ollama pull bge-m3:latest
-ollama pull qwen2.5:3b
-```
-
-Verify that both models are available:
-
-```bash
-ollama list
-```
-
-The application uses local AI inference and does not require external AI API keys. Both models are configurable through environment variables.
-
-The default models were selected to balance retrieval quality, generation capability and hardware requirements in a resource-constrained local development environment.
 ### 1. Clone the repository
 
 ```bash
