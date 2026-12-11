@@ -6,20 +6,28 @@
     "dev": "node scripts/run-next.mjs dev",
     "build": "node scripts/run-next.mjs build",
     "start": "node scripts/run-next.mjs start",
+    "test": "tsx --test tests/client.test.tsx",
+    "test:browser": "tsx tests/browser.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@tanstack/react-query": "^5.108.7",
     "dotenv": "^17.2.3",
+    "lucide-react": "^1.89.0",
     "next": "^16.5.1",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-dom": "^19.3.1",
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4.1.17",
     "@types/node": "^22.19.1",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
+    "playwright-core": "^1.66.0",
     "tailwindcss": "^4.1.17",
+    "tsx": "^4.23.15",
     "typescript": "^5.9.3"
   }
 }

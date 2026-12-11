@@ -9,6 +9,7 @@ import {
 } from "../conversations/conversation.repository.js";
 import { RetrievalRepository } from "../retrieval/retrieval.repository.js";
 import type { RetrievalInput } from "../retrieval/retrieval.types.js";
+import { logger } from "../../common/utils/logger.js";
 
 const changed = () =>
   new AppError(
@@ -28,35 +29,108 @@ export class ChatService {
     await this.conversations.get(input.userId, id);
     if (input.documentIds) await new RetrievalRepository().available(input);
   }
-  async run(
-    id: string,
-    input: RetrievalInput,
-    signal: AbortSignal,
-    progress: (stage: AnswerStage | "persisting") => Promise<void>,
-  ) {
-    let draft: AnswerResult;
-    try {
-      draft = await this.answers.generate(input, signal, progress);
-    } catch (error) {
-      if (
-        error instanceof AppError &&
-        ["DOCUMENT_NOT_FOUND", "CONFLICT"].includes(error.code)
-      )
-        throw changed();
-      throw error;
+  
+async run(
+  id: string,
+  input: RetrievalInput,
+  signal: AbortSignal,
+  progress: (stage: AnswerStage | "persisting") => Promise<void>,
+) {
+  let draft: AnswerResult;
+  const startedAt = Date.now();
+
+  let currentStage: AnswerStage | "persisting" | "initializing" =
+    "initializing";
+
+  const reportProgress = async (
+    stage: AnswerStage | "persisting",
+  ) => {
+    currentStage = stage;
+
+    logger.info(
+      {
+        stage,
+        elapsedMs: Date.now() - startedAt,
+      },
+      "Chat generation progress",
+    );
+
+    await progress(stage);
+  };
+
+  try {
+    draft = await this.answers.generate(
+      input,
+      signal,
+      reportProgress,
+    );
+  } catch (error) {
+    logger.error(
+      {
+        stage: currentStage,
+        elapsedMs: Date.now() - startedAt,
+        errorType:
+          error instanceof Error ? error.name : "UnknownError",
+        code: error instanceof AppError ? error.code : undefined,
+      },
+      "Chat generation exception",
+    );
+
+    if (
+      error instanceof AppError &&
+      ["DOCUMENT_NOT_FOUND", "CONFLICT"].includes(error.code)
+    ) {
+      throw changed();
     }
-    signal.throwIfAborted();
-    if (draft.status === "FAILED") {
-      if (draft.category === "STALE_EVIDENCE") throw changed();
-      throw new AppError(
-        503,
-        "CHAT_FAILED",
-        "Answer generation failed. Please retry.",
-      );
-    }
-    await progress("persisting");
-    return this.persist(id, input, draft, signal);
+
+    throw error;
   }
+
+  signal.throwIfAborted();
+
+  if (draft.status === "FAILED") {
+    logger.error(
+      {
+        category: draft.category,
+        stage: currentStage,
+        elapsedMs: Date.now() - startedAt,
+        sourceCount: draft.sources.length,
+      },
+      "CHAT_GENERATION_FAILED",
+    );
+
+    if (draft.category === "STALE_EVIDENCE") {
+      throw changed();
+    }
+
+    throw new AppError(
+      503,
+      "CHAT_FAILED",
+      "Answer generation failed. Please retry.",
+    );
+  }
+
+  await reportProgress("persisting");
+
+  const result = await this.persist(
+    id,
+    input,
+    draft,
+    signal,
+  );
+
+  logger.info(
+    {
+      status: draft.status,
+      citationCount: draft.citations.length,
+      elapsedMs: Date.now() - startedAt,
+    },
+    "Chat generation completed",
+  );
+
+  return result;
+}
+
   private persist(
     id: string,
     input: RetrievalInput,

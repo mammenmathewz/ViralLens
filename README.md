@@ -1,6 +1,6 @@
 # ViralLens — Chat With Your Documents
 
-ViralLens includes a Next.js landing page, an Express authentication API and a shared Prisma/PostgreSQL package.
+ViralLens is a private PDF workspace. Upload documents, ask questions about them, and open the cited pages in the source PDFs.
 
 ## Structure
 
@@ -31,6 +31,22 @@ The migrations enable pgvector and create the application tables. Use `npm run d
 
 The frontend is at http://localhost:3000 and the API health endpoint is http://localhost:4000/health. Set `WEB_PORT` or `API_PORT` to change the respective development server port. `npm run build` builds all workspaces and `npm run typecheck` checks their TypeScript.
 
+## Browser workspace
+
+Open the frontend after running `npm run dev`. Signup and login live at `/signup` and `/login`. The workspace at `/workspace` restores the session through `/api/auth/me`. Each conversation has a reloadable `/workspace/<id>` URL.
+
+- The App Router shell holds the conversation sidebar, message thread and document library. On narrow screens the side panels open as keyboard-accessible dialogs. Appearance follows the operating system.
+- The web launcher reads the root environment file. Set `NEXT_PUBLIC_API_BASE_URL` to the browser-reachable API origin. By default it uses localhost and `API_PORT`. Set the API's `FRONTEND_URL` to the exact browser origin. Use matching hostnames and same-site deployment for the HTTP-only cookie. Restart development or rebuild production after changing public settings. Browser limits derive from `MAX_UPLOAD_SIZE_MB` and `RETRIEVAL_MAX_QUERY_LENGTH`.
+- TanStack Query keeps owner-scoped data in memory. Requests include credentials, and logout clears private queries. Other open tabs recheck the session after account changes.
+- Drop a PDF or use the file picker. Uploads show an indeterminate state and support cancellation. The library polls every two seconds during ingestion or deletion. Failed ingestion exposes retry. Filename conflicts offer explicit replacement or a separate upload. Replacement and permanent deletion hide affected history during reconciliation.
+- All-documents mode omits `documentIds`. Selected mode requires 1–64 READY documents. Removal or replacement clears obsolete IDs. Select the replacement once it becomes READY.
+- The composer sends authenticated POST requests and decodes UTF-8 SSE frames incrementally. Stage events update the processing indicator. The committed answer appears on receipt. Citation buttons use backend-provided positions and page ranges. Markdown disables raw HTML, remote images and external navigation. A credentialed PDF fetch supplies a temporary Blob URL for the native viewer, with an open-in-new-tab option. Page positioning depends on the browser PDF viewer. The UI does not highlight text inside the PDF.
+- Stop cancels the request. History is fetched again after completion or interruption and reconciled by message ID. If the server committed before delivery, read the refreshed history before explicitly resending. Each follow-up needs enough context to stand alone.
+
+### Frontend verification
+
+Run `npm test -w @virallens/web` for deterministic client tests. For the opt-in browser journey, start the app and local Ollama, build the API workspace, then run `npm run test:browser -w @virallens/web`. The runner uses an installed Edge browser by default. Set `BROWSER_CHANNEL` to use another installed Chromium channel, and `WEB_E2E_URL` for a different frontend URL. It creates synthetic accounts in the running API and operates on its own PDFs and conversations. The provider-outage check starts a second loopback API process configured with an unreachable Ollama address.
+
 ## Database configuration
 
 The local Compose database uses `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, and `POSTGRES_PORT`; defaults are `virallens`, `virallens`, `change-me`, and host port `5433`. `DATABASE_URL` must point at the database. To use an existing PostgreSQL database, set `DATABASE_URL` in `.env` to its connection string; Compose is optional in that case. pgvector is enabled by the schema/migration setup.
@@ -41,7 +57,7 @@ The local Compose database uses `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWO
 
 ## Current limitations
 
-The UI is a landing page. The API indexes uploaded PDFs and answers questions through authenticated conversation and chat endpoints. Compose starts PostgreSQL only.
+The browser workspace supports PDF management and grounded chat. The API and local Ollama run on the host. Compose starts PostgreSQL only.
 
 ## Authentication
 
