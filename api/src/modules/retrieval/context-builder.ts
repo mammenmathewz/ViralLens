@@ -10,8 +10,9 @@ export function buildContext(
   const parts: string[] = [];
   let estimatedContextTokens = 0;
   for (const chunk of rows) {
-    const canonical = chunk.content.trim().replace(/\s+/gu, " ");
-    if (!canonical || seen.has(canonical)) continue;
+    const normalized = chunk.content.trim().replace(/\s+/gu, " ");
+    const canonical = `${chunk.documentId}:${chunk.pageStart}:${chunk.pageEnd}:${normalized}`;
+    if (!normalized || seen.has(canonical)) continue;
     if (
       evidence.some(
         (e) =>
@@ -28,12 +29,12 @@ export function buildContext(
       pages: [chunk.pageStart, chunk.pageEnd],
       content: chunk.content,
     });
-    const size = estimateTokens(part) + (parts.length ? 1 : 0);
-    if (estimatedContextTokens + size > budget) continue;
+    const size = estimateTokens([...parts, part].join("\n"));
+    if (size > budget) continue;
     evidence.push({ ...chunk, label });
     seen.add(canonical);
     parts.push(part);
-    estimatedContextTokens += size;
+    estimatedContextTokens = size;
     if (evidence.length === limit) break;
   }
   return {

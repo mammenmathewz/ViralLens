@@ -75,7 +75,9 @@ export class RetrievalRepository {
         WHERE numnode(term)>0
       )
       SELECT ${columns},ts_rank_cd(${text},(SELECT q FROM query)) AS "lexicalScore",
-        ${text} @@ plainto_tsquery('simple',${terms.join(" ")}) AS "allTermsMatch"
+        ${text} @@ plainto_tsquery('simple',${terms.join(" ")}) AS "allTermsMatch",
+        (SELECT count(*)::int FROM unnest(ARRAY[${words}]::text[]) AS w(word)
+          WHERE ${text} @@ plainto_tsquery('simple', w.word)) AS "matchedTerms"
       ${fromEligible(scope)} AND ${text} @@ (SELECT q FROM query)
       ORDER BY "lexicalScore" DESC,c.id LIMIT ${env.RETRIEVAL_KEYWORD_TOP_K}`;
   }

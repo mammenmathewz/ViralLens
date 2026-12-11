@@ -31,7 +31,7 @@ function layout(items: Item[]): Block[] {
       else if (cells.length)
         cells[cells.length - 1].text +=
           (item.x - right > 1 ? " " : "") + item.text;
-      right = item.x + item.width;
+      right = Math.max(right, item.x + item.width);
     }
     return { cells, y: row[0].y, h: row[0].height };
   });
@@ -50,7 +50,10 @@ function layout(items: Item[]): Block[] {
       )
     )
       end++;
-    if (end - i >= 2) {
+    const aligned = lines.slice(i, end);
+    const numericColumn = first.cells.slice(1).some((_, k) =>
+      aligned.slice(1).some(row => /\d/.test(row.cells[k + 1].text)));
+    if (end - i >= 2 && (numericColumn || end - i >= 3)) {
       blocks.push({
         type: "TABLE",
         lines: lines

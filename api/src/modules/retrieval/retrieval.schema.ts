@@ -17,7 +17,7 @@ export const retrievalInput = z.strictObject({
     .optional(),
 });
 const stop = new Set(
-  "a an and are as at be by can do does did for from how i in into is it many may much of on or our should the their there these to what when where which who why will with would".split(
+  "a an and are as at be by can do does did for from how i in into is it many may much of on or our should the their there these to what when where which who why will with would top main list tell please describe explain summarize".split(
     " ",
   ),
 );

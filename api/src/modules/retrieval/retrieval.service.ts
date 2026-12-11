@@ -75,7 +75,9 @@ export class RetrievalService {
       const usable = ranked.filter(
         (c) =>
           c.allTermsMatch ||
-          (c.semanticSimilarity ?? -1) >= env.RETRIEVAL_MIN_SIMILARITY,
+          (c.semanticSimilarity ?? -1) >= env.RETRIEVAL_MIN_SIMILARITY ||
+          ((c.matchedTerms ?? 0) >= 1 && c.semanticRank !== undefined &&
+            (c.semanticSimilarity ?? -1) >= Math.max(0.35, env.RETRIEVAL_MIN_SIMILARITY - 0.1)),
       );
       const fresh = new Map(
         (

@@ -9,7 +9,7 @@ function split(text: string, budget: number): string[] {
   const pieces: string[] = [];
   let current = "";
   for (const word of text.match(/\S+\s*/gu) ?? []) {
-    if (cost(current) + cost(word) > budget && current.trim()) {
+    if (cost(current + word) > budget && current.trim()) {
       pieces.push(current.trim());
       current = "";
     }
@@ -37,8 +37,16 @@ export function chunkDocument(
   overlap: number,
 ): Chunk[] {
   const chunks: Chunk[] = [];
-  doc.pages.forEach((blocks, index) =>
+  doc.pages.forEach((blocks, index) => {
+    const groups: { block: Extracted["pages"][number][number]; blockIndex: number }[] = [];
     blocks.forEach((block, blockIndex) => {
+      const previous = groups.at(-1)?.block;
+      if (previous?.type === "TEXT" && block.type === "TEXT") {
+        previous.lines.push(...block.lines);
+        previous.uncertain ||= !!block.uncertain;
+      } else groups.push({ block: { ...block, lines: [...block.lines] }, blockIndex });
+    });
+    groups.forEach(({ block, blockIndex }) => {
       const lines = block.lines.map((s) => s.trim()).filter(Boolean);
       let prefix = "";
       if (
@@ -70,9 +78,11 @@ export function chunkDocument(
             ? [line]
             : line.split(/(?<=[.!?])\s+/u);
         for (const unit of units)
-          for (const part of cost(unit) <= budget
+          for (const part of cost(unit) <= budget || block.type === "TABLE"
             ? [unit]
             : split(unit, budget)) {
+            if (block.type === "TABLE" && cost(prefix + part) > 4096)
+              throw new IngestionError("PDF_CHUNK_LIMIT");
             if (body && cost(body) + 1 + cost(part) > budget) {
               emit();
               const words = body.split(/\s+/);
@@ -93,8 +103,8 @@ export function chunkDocument(
           }
       }
       emit();
-    }),
-  );
+    });
+  });
   if (!chunks.length) throw new IngestionError("PDF_NO_TEXT_OCR_REQUIRED");
   return chunks;
 }

@@ -14,6 +14,7 @@ export interface Candidate extends Source {
   semanticSimilarity?: number;
   lexicalScore?: number;
   allTermsMatch?: boolean;
+  matchedTerms?: number;
 }
 export interface Ranked extends Candidate {
   semanticRank?: number;

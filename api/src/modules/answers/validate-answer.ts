@@ -1,4 +1,3 @@
-import { estimateTokens } from "../../common/utils/token-estimate.js";
 import {
   abstain,
   GenerationError,
@@ -14,13 +13,13 @@ const invalid = (): never => {
 export function validateAnswer(
   raw: unknown,
   evidence: Evidence,
-  maxOutput: number,
+  _maxOutput: number,
   question: string,
 ): AnswerResult {
   const parsed = wire.safeParse(raw);
   if (!parsed.success) return invalid();
   const { status, answer } = parsed.data;
-  if (estimateTokens(JSON.stringify(parsed.data)) > maxOutput)
+  if (Buffer.byteLength(JSON.stringify(parsed.data), "utf8") > 65536)
     throw new GenerationError("OUTPUT_LIMIT");
   if (status === "INSUFFICIENT_EVIDENCE")
     return answer === "" ? abstain() : invalid();
@@ -49,6 +48,10 @@ export function validateAnswer(
           const [key, ...cells] = dataRow.split("|");
           if (cells.length && words(key) && asked.includes(" " + words(key) + " ")) support.push(dataRow);
         }
+        if (!row.content.split("\n").slice(1).some(dataRow => {
+          const [key, ...cells] = dataRow.split("|");
+          return cells.length && words(key) && asked.includes(" " + words(key) + " ");
+        })) return invalid();
       } else support.push(row.content);
       const {
         chunkId,
