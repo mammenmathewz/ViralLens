@@ -150,7 +150,7 @@ export async function retrievalChecks(
           const answering=new AnswerService(service,{model:"mock",generate:async()=>{
             await prisma.document.delete({where:{id:target}});
             if(replace) await seed(a.id,"READY");
-            return {status:"ANSWERED",answer:"Test evidence [S1]."};
+            return {status:"ANSWERED",claims:[{text:"Test evidence.",sources:["S1"]}]};
           }},repo);
           const result=await answering.generate({...scope,documentIds:[target]});
           assert.ok(result.status==="FAILED" && result.category==="STALE_EVIDENCE");

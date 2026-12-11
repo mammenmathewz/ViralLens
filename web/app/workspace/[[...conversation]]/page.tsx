@@ -1,1 +1,3 @@
-export default function WorkspacePage(){return null}
+export default function WorkspacePage() {
+  return null;
+}

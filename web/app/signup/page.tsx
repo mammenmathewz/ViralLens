@@ -1,1 +1,4 @@
-import {Auth} from "../../components/auth";export default function Signup(){return <Auth signup/>}
+import { Auth } from "../../components/auth";
+export default function Signup() {
+  return <Auth signup />;
+}

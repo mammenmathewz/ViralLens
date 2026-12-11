@@ -8,6 +8,7 @@
     "start": "node scripts/run-next.mjs start",
     "test": "tsx --test tests/client.test.tsx",
     "test:browser": "tsx tests/browser.ts",
+    "test:browser:isolated": "tsx tests/browser-isolated.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

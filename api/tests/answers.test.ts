@@ -46,7 +46,8 @@ const scope = {
   question: "What is the regional cap?",
   documentIds: [a.documentId],
 };
-const answered = (answer: string) => ({ status: "ANSWERED", answer });
+const claim = (text: string, ...sources: string[]) => ({ text, sources });
+const answered = (...claims: ReturnType<typeof claim>[]) => ({ status: "ANSWERED", claims });
 const invoke = async (
   raw: unknown,
   evidence: Evidence = [a, b],
@@ -66,7 +67,7 @@ const invoke = async (
   ).generate(scope);
 };
 test("single citation resolves trusted source metadata", async () => {
-  const r = await invoke(answered("Five days carry forward [S1]."));
+  const r = await invoke(answered(claim("Five days carry forward.", "S1")));
   assert.equal(r.status, "ANSWERED");
   assert.equal(r.citations[0].chunkId, a.chunkId);
   assert.equal(r.citations[0].documentName, "Benefits");
@@ -74,7 +75,8 @@ test("single citation resolves trusted source metadata", async () => {
 test("multiple and repeated inline labels preserve first-reference order", async () => {
   const r = await invoke(
     answered(
-      "Regional travel is capped at 74.25 EUR [S2].\nFive days roll over [S1] [S1].",
+      claim("Regional travel is capped at 74.25 EUR.", "S2"),
+      claim("Five days roll over.", "S1", "S1"),
     ),
   );
   assert.deepEqual(
@@ -111,23 +113,23 @@ test("empty retrieval never invokes the model", async () => {
   assert.equal(calls, 0);
 });
 test("explicit abstention is canonical and citation-free", async () => {
-  const r = await invoke({ status: "INSUFFICIENT_EVIDENCE", answer: "" });
+  const r = await invoke({ status: "INSUFFICIENT_EVIDENCE", claims: [] });
   assert.equal(r.status, "INSUFFICIENT_EVIDENCE");
   assert.deepEqual(r.citations, []);
   assert.deepEqual(r.sources, [a,b].map(({chunkId,documentId})=>({chunkId,documentId})));
   assert.ok(r.answer.length);
 });
 for (const [name, raw] of Object.entries({
-  fabricated: answered("Five days [S1] [S99]."),
-  missing: answered("Five days."),
+  fabricated: answered(claim("Five days.", "S1", "S99")),
+  missing: answered(claim("Five days.")),
   malformed: "{",
-  status: { status: "FAILED", answer: "" },
-  inconsistent: { status: "INSUFFICIENT_EVIDENCE", answer: "A claim [S1]" },
-  forgedMetadata: { ...answered("Five days [S1]"), citations: [{ page: 500 }] },
-  unmatchedBracket: answered("Five [S1] [S"),
-  uncitedLine: answered("Five days [S1].\nEverything is unlimited."),
-  unsupportedNumber: answered("The regional cap is 174.25 EUR [S2]."),
-  valueFromWrongRow: answered("The regional cap is 119.50 EUR [S2]."),
+  status: { status: "FAILED", claims: [] },
+  inconsistent: { status: "INSUFFICIENT_EVIDENCE", claims: [claim("A claim.", "S1")] },
+  forgedMetadata: { ...answered(claim("Five days.", "S1")), citations: [{ page: 500 }] },
+  unmatchedBracket: answered(claim("Five [S", "S1")),
+  uncitedLine: answered(claim("Five days.", "S1"), claim("Everything is unlimited.")),
+  unsupportedNumber: answered(claim("The regional cap is 174.25 EUR.", "S2")),
+  valueFromWrongRow: answered(claim("The regional cap is 119.50 EUR.", "S2")),
 }))
   test("reject " + name, async () =>
     assert.deepEqual((await invoke(raw)).status, "FAILED"),
@@ -161,12 +163,12 @@ test("prompt boundaries and budget preserve whole untrusted table content", () =
 });
 test("oversized generated text is rejected", async () =>
   assert.equal(
-    (await invoke(answered("X".repeat(65536) + " [S1]"))).status,
+    (await invoke(answered(claim("X".repeat(65536), "S1")))).status,
     "FAILED",
   ));
 test("deleted and replaced evidence invalidate the whole answer even when uncited", async () => {
   for (const rows of [[a], [a, { ...b, documentId: randomUUID() }]]) {
-    const r = await invoke(answered("Five days [S1]."), [a, b], rows);
+    const r = await invoke(answered(claim("Five days.", "S1")), [a, b], rows);
     assert.equal(r.status, "FAILED");
     assert.ok(r.status === "FAILED" && r.category === "STALE_EVIDENCE");
     assert.deepEqual(r.citations, []);
@@ -184,7 +186,7 @@ test("final read honors authenticated scope and original selection", async () =>
         estimatedContextTokens: 50,
       }),
     },
-    { model: "mock", generate: async () => answered("Five days [S1].") },
+    { model: "mock", generate: async () => answered(claim("Five days.", "S1")) },
     {
       available: async () => true,
       current: async (s, ids) => {
