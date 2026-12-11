@@ -18,6 +18,10 @@ const parsed = z.object({
     const u=new URL(s);
     return ["http:","https:"].includes(u.protocol) && ["localhost","127.0.0.1","[::1]","host.docker.internal"].includes(u.hostname) && !u.username && !u.password;
   }),
+  OLLAMA_CHAT_MODEL:z.string().trim().min(1).refine(s=>!/(?:-|:)cloud(?:$|:)/i.test(s)).default("qwen2.5:3b"),
+  ANSWER_CONTEXT_WINDOW:integer(2048,32768,8192),
+  ANSWER_MAX_OUTPUT_TOKENS:integer(64,2048,512),
+  ANSWER_TEMPERATURE:z.coerce.number().min(0).max(0.5).default(0),
   OLLAMA_EMBEDDING_MODEL:z.string().trim().min(1).refine(s=>!/(?:-|:)cloud(?:$|:)/i.test(s)).default("bge-m3:latest"),
   OLLAMA_EMBEDDING_DIMENSIONS:integer(1024,1024,1024),
   OLLAMA_EMBEDDING_BATCH_SIZE:integer(1,32,8),
@@ -43,7 +47,8 @@ const parsed = z.object({
     .pipe(z.number().int().positive().max(2147483647)),
   FRONTEND_URL: z.url({ protocol: /^https?$/ }).default("http://localhost:3000")
     .refine(s => URL.canParse(s) && new URL(s).origin === s),
-}).refine(e=>e.RETRIEVAL_FINAL_TOP_K<=e.RETRIEVAL_VECTOR_TOP_K+e.RETRIEVAL_KEYWORD_TOP_K,{path:["RETRIEVAL_FINAL_TOP_K"]})
+}).refine(e=>e.ANSWER_CONTEXT_WINDOW-e.ANSWER_MAX_OUTPUT_TOKENS>=1536,{path:["ANSWER_CONTEXT_WINDOW"]})
+  .refine(e=>e.RETRIEVAL_FINAL_TOP_K<=e.RETRIEVAL_VECTOR_TOP_K+e.RETRIEVAL_KEYWORD_TOP_K,{path:["RETRIEVAL_FINAL_TOP_K"]})
   .refine(e=>e.INGESTION_HEARTBEAT_INTERVAL_MS<e.INGESTION_LEASE_DURATION_MS,{path:["INGESTION_HEARTBEAT_INTERVAL_MS"]})
   .refine(e=>e.CHUNK_OVERLAP_TOKENS<e.CHUNK_TARGET_TOKENS,{path:["CHUNK_OVERLAP_TOKENS"]}).safeParse(process.env);
 if (!parsed.success) throw new Error("Invalid API configuration: " + parsed.error.issues.map(i => i.path.join(".")).join(", "));

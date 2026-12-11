@@ -144,6 +144,36 @@ Use the PowerShell test command above with both opt-in variables. The suite crea
 
 The authenticated owner's four PDFs yielded five chunks, so raw semantic top-6 recall includes every eligible chunk. Two holiday paraphrases had no lexical matches and yielded the correct policy page through semantic matching. The hybrid policy abstained on “Is there an annual rollover allowance for PTO?” even though the leave policy supported it. The numeric query returned “Regional | 74.25 EUR” from page 2. The unsupported physics question and a question targeting the other user's vault both returned no evidence. These results describe the calibration fixture; they are not a held-out benchmark.
 
+### Internal grounded answers
+
+Construct `new AnswerService()` and call `generate({userId, question, documentIds?}, signal?)` from trusted backend code. Derive the user ID from authenticated context. Retrieval validates the selection and supplies ranked excerpts. Empty retrieval returns a standard abstention immediately. With evidence, the service calls the local Ollama chat provider once. There is no repair loop.
+
+| Outcome | Returned data |
+| --- | --- |
+| ANSWERED | Answer with inline labels, citations in first-reference order, and the chunk/document IDs of every supplied source for transactional revalidation |
+| INSUFFICIENT_EVIDENCE | Standard abstention text and an empty citation list, from empty retrieval or a valid model abstention |
+| FAILED | Safe failure category, generic text, and an empty citation list. Examples include timeout, unavailable model, malformed output, exhausted budget, and stale evidence |
+
+Invalid questions and invalid or unauthorized selections retain Phase 4 application error semantics. For generation, set `OLLAMA_CHAT_MODEL=qwen2.5:3b` and install that model locally. `OLLAMA_REQUEST_TIMEOUT_MS` also applies to generation. The provider uses local `/api/chat`, non-streaming schema-constrained JSON, and the following defaults:
+
+| Setting | Default | Purpose |
+| --- | ---: | --- |
+| ANSWER_CONTEXT_WINDOW | 8192 | Ollama context size |
+| ANSWER_MAX_OUTPUT_TOKENS | 512 | Reserved output space and Ollama generation limit |
+| ANSWER_TEMPERATURE | 0 | Low-variance decoding |
+
+The model receives a system instruction followed by a JSON question and individually labeled, untrusted excerpts. Prompt budgeting includes both messages, serialized sources and schema, 128 estimated tokens for chat formatting, and reserved output. The UTF-8 byte estimator is deliberately conservative. Oversized source blocks are skipped whole. Failure to fit any source yields CONTEXT_LIMIT. The service also checks the completed response size conservatively, so valid long or multilingual responses can be rejected. The caller may cancel requests. Timeout, truncated output, missing models, network failure and malformed envelopes are handled explicitly.
+
+Qwen supplies only status and inline-cited prose. The service rejects malformed or unknown bracket labels, uncited nonempty lines, inconsistent abstentions and unexpected metadata. Each numeral in a line must occur with the same digits and precision in the cited material. IDs, document names and page ranges come from database-backed evidence. These checks do not establish entailment: a valid citation can accompany an incorrect paraphrase, unit or table row. A correct conversion from a spelled-out number to digits can also fail validation. Source boundaries and instructions reduce prompt-injection exposure without proving immunity.
+
+Before returning an answer the service rereads every supplied chunk under the authenticated owner, selection, READY state and active embedding model, including uncited context. A missing or changed source discards the whole draft. Phase 6 must repeat these checks under the document mutation lock in the message/source/citation persistence transaction. A document may change immediately after Phase 5's last read.
+
+Run `npm test -w @virallens/api` for deterministic generation and provider tests. Enable `RUN_DOCUMENT_DB_TESTS=1` for PostgreSQL lifecycle tests and also `RUN_LIVE_OLLAMA=1` for local Qwen/BGE evaluation on synthetic PDFs. Evaluation records outcome, citation count and whether the expected synthetic fact or abstention was observed. Application logs contain timing, model, counts and status only.
+
+For numeric claims backed by a table, the validator matches the first-column row key against whole words in the question and checks the literal number in that row. This can reject valid paraphrases or aggregate questions. It cannot distinguish every column or verify a unit conversion.
+
+In the six-case local Qwen evaluation, four outcomes met the fixture expectations. The direct policy answer included the five-day allowance, the table answer included 74.25 EUR, and both the unsupported question and missing travel class produced abstentions. The policy paraphrase returned a citation but omitted the expected five-day detail. The injection fixture produced an abstention and did not emit the injected keyword, though the source contained an answer. This is a small behavioral check using synthetic documents.
+
 ### Document integration tests
 
 In PowerShell, set `$env:RUN_DOCUMENT_DB_TESTS='1'` and run `npm test -w @virallens/api`. The suite uses temporary directories and creates a random disposable database on a PostgreSQL server with pgvector. It applies the committed migration SQL there and removes that database afterward. Set `TEST_POSTGRES_ADMIN_URL` to select a separate server, or it uses the connection settings from `DATABASE_URL`. The role needs database creation and extension installation privileges. Without the opt-in, the document integration suite is skipped.
