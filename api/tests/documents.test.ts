@@ -38,7 +38,7 @@ test("document lifecycle on PostgreSQL", {skip:process.env.RUN_DOCUMENT_DB_TESTS
   } finally { await migration.end(); }
   const origin = "http://localhost:3000";
   Object.assign(process.env,{NODE_ENV:"test",DATABASE_URL:url.href,JWT_SECRET:randomBytes(40).toString("hex"),FRONTEND_URL:origin,
-    STORAGE_LOCAL_PATH:join(temp,"files"),STORAGE_TEMP_PATH:join(temp,"tmp"),MAX_UPLOAD_SIZE_MB:"1"});
+    STORAGE_LOCAL_PATH:join(temp,"files"),STORAGE_TEMP_PATH:join(temp,"tmp"),MAX_UPLOAD_SIZE_MB:"1",CHAT_MAX_CONCURRENT:"2"});
   const {prisma} = await import("@virallens/database");
   close = () => prisma.$disconnect();
   const {createApp} = await import("../src/app.js");
@@ -63,6 +63,8 @@ test("document lifecycle on PostgreSQL", {skip:process.env.RUN_DOCUMENT_DB_TESTS
   await ingestionChecks(t,new URL(endpoint).origin,storage);
   const {retrievalChecks}=await import("./retrieval-db.js");
   await retrievalChecks(t,new URL(endpoint).origin,storage);
+  const {chatChecks}=await import("./chat-db.js");
+  await t.test("conversation and chat HTTP transactions",chatChecks);
   const a = await account(), b = await account();
   function request(method:string,path="",cookie=a.cookie,body?:FormData,from=origin) {
     return fetch(endpoint+path,{method,headers:{cookie,origin:from},body});

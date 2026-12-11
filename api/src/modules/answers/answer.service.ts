@@ -10,6 +10,8 @@ import {
   abstain,
   GenerationError,
   type AnswerProvider,
+  type AnswerStage,
+  type Dependencies,
   type AnswerResult,
   type Failure,
 } from "./answer.types.js";
@@ -31,6 +33,7 @@ export class AnswerService {
   async generate(
     input: RetrievalInput,
     signal = new AbortController().signal,
+    progress?: (stage: AnswerStage) => Promise<void>,
   ): Promise<AnswerResult> {
     const validated = retrievalInput.safeParse(input);
     if (!validated.success)
@@ -41,9 +44,11 @@ export class AnswerService {
       count = 0,
       generationMs = 0;
     let result: AnswerResult = abstain();
+    let supplied: Dependencies = [];
     let requestError: string | undefined;
     try {
       signal.throwIfAborted();
+      await progress?.("retrieving");
       const found = await this.retrieval.retrieve(scope, signal);
       if (found.status === "NO_EVIDENCE" || !found.evidence.length)
         return result;
@@ -58,11 +63,18 @@ export class AnswerService {
       const before = Date.now();
       let raw: unknown;
       try {
+        await progress?.("generating");
+        signal.throwIfAborted();
+        supplied = prompt.evidence.map(({ chunkId, documentId }) => ({
+          chunkId,
+          documentId,
+        }));
         raw = await this.provider.generate(prompt.messages, signal);
       } finally {
         generationMs = Date.now() - before;
       }
       signal.throwIfAborted();
+      await progress?.("validating");
       const draft = validateAnswer(
         raw,
         prompt.evidence,
@@ -104,7 +116,7 @@ export class AnswerService {
         }
       }
       signal.throwIfAborted();
-      return (result = draft);
+      return (result = { ...draft, sources: supplied });
     } catch (error) {
       if (
         error instanceof AppError &&
@@ -124,6 +136,7 @@ export class AnswerService {
         answer: "The answer could not be generated.",
         citations: [],
         category,
+        sources: supplied,
       });
     } finally {
       logger.info(

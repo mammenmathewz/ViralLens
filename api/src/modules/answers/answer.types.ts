@@ -2,6 +2,8 @@ import { z } from "zod";
 import type { RetrievalResult, Source } from "../retrieval/retrieval.types.js";
 
 export type Evidence = RetrievalResult["evidence"];
+export type AnswerStage = "retrieving" | "generating" | "validating";
+export type Dependencies = Pick<Source, "chunkId" | "documentId">[];
 export type Citation = Pick<
   Source,
   | "chunkId"
@@ -35,9 +37,21 @@ export type AnswerResult =
       citations: Citation[];
       sources: Pick<Source, "chunkId" | "documentId">[];
     }
-  | { status: "INSUFFICIENT_EVIDENCE"; answer: string; citations: [] }
-  | { status: "FAILED"; answer: string; citations: []; category: Failure };
+  | {
+      status: "INSUFFICIENT_EVIDENCE";
+      answer: string;
+      citations: [];
+      sources: Dependencies;
+    }
+  | {
+      status: "FAILED";
+      answer: string;
+      citations: [];
+      category: Failure;
+      sources: Dependencies;
+    };
 export const abstain = (): AnswerResult => ({
+  sources: [],
   status: "INSUFFICIENT_EVIDENCE",
   answer:
     "The selected documents do not provide enough evidence to answer this question.",

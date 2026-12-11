@@ -6,6 +6,7 @@ config({ path: fileURLToPath(new URL("../../../.env", import.meta.url)), quiet: 
 const seconds = { s: 1, m: 60, h: 3600, d: 86400 } as const;
 const integer=(min:number,max:number,fallback:number)=>z.coerce.number().int().min(min).max(max).default(fallback);
 const parsed = z.object({
+  CHAT_MAX_CONCURRENT:integer(1,16,2),
   RETRIEVAL_VECTOR_TOP_K:integer(1,100,20),
   RETRIEVAL_KEYWORD_TOP_K:integer(1,100,20),
   RETRIEVAL_FINAL_TOP_K:integer(1,50,6),

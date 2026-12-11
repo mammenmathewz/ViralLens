@@ -105,13 +105,16 @@ test("empty retrieval never invokes the model", async () => {
       },
     },
   );
-  assert.equal((await service.generate(scope)).status, "INSUFFICIENT_EVIDENCE");
+  const result = await service.generate(scope);
+  assert.equal(result.status, "INSUFFICIENT_EVIDENCE");
+  assert.deepEqual(result.sources, []);
   assert.equal(calls, 0);
 });
 test("explicit abstention is canonical and citation-free", async () => {
   const r = await invoke({ status: "INSUFFICIENT_EVIDENCE", answer: "" });
   assert.equal(r.status, "INSUFFICIENT_EVIDENCE");
   assert.deepEqual(r.citations, []);
+  assert.deepEqual(r.sources, [a,b].map(({chunkId,documentId})=>({chunkId,documentId})));
   assert.ok(r.answer.length);
 });
 for (const [name, raw] of Object.entries({
@@ -217,6 +220,7 @@ test("provider failure is a sanitized FAILED result", async () => {
     answer: "The answer could not be generated.",
     citations: [],
     category: "MODEL_UNAVAILABLE",
+    sources:[{chunkId:a.chunkId,documentId:a.documentId}],
   });
 });
 test("provider distinguishes timeout, cancellation, network, missing model and malformed output", async () => {

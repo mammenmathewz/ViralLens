@@ -364,6 +364,10 @@ export async function retrievalChecks(
           const {evaluateAnswers}=await import("./answers-live.js");
           await evaluateAnswers(child,owner.id,ids,injected);
         });
+        await phase.test("persisted live SSE chat",async child=>{
+          const {liveChat}=await import("./chat-live.js");
+          await liveChat(child,base,owner.cookie,other.cookie,ids.get("table")!);
+        });
         const old = ids.get("technical")!;
         const replacement = await upload(
           "revised",

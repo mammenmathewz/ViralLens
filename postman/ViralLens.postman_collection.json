@@ -2,7 +2,7 @@
   "info": {
     "name": "ViralLens API",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
-    "description": "Set local email and password values, then sign up or log in. Keep the cookie jar enabled and set origin to FRONTEND_URL. Choose a local PDF for multipart requests. Upload and replacement save documentId for subsequent requests. Send requests individually: replace and delete permanently remove document data. Retry requires FAILED status."
+    "description": "Covers the implemented health, authentication, document, and conversation APIs. Set origin to the exact FRONTEND_URL and keep the Postman cookie jar enabled. Signup and login use editable JSON bodies with the name, email, and password variables. PDF upload and replacement use multipart form-data: choose a local PDF for the required file field; name is optional. Successful upload/replacement saves documentId, and conversation creation saves conversationId. The selected-documents question needs a valid documentId. Retry requires FAILED status; replacement and delete permanently remove data."
   },
   "variable": [
     {
@@ -27,6 +27,16 @@
     },
     {
       "key": "password",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "documentName",
+      "value": "Example PDF",
+      "type": "string"
+    },
+    {
+      "key": "conversationId",
       "value": "",
       "type": "string"
     },
@@ -80,25 +90,14 @@
         },
         "body": {
           "mode": "raw",
-          "raw": "{{authBody}}",
+          "raw": "{\n  \"name\": \"{{name}}\",\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\"\n}",
           "options": {
             "raw": {
               "language": "json"
             }
           }
         }
-      },
-      "event": [
-        {
-          "listen": "prerequest",
-          "script": {
-            "type": "text/javascript",
-            "exec": [
-              "pm.variables.set(\"authBody\", JSON.stringify({name: pm.variables.get(\"name\"), email: pm.variables.get(\"email\"), password: pm.variables.get(\"password\")}));"
-            ]
-          }
-        }
-      ]
+      }
     },
     {
       "name": "Login",
@@ -127,25 +126,14 @@
         },
         "body": {
           "mode": "raw",
-          "raw": "{{authBody}}",
+          "raw": "{\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\"\n}",
           "options": {
             "raw": {
               "language": "json"
             }
           }
         }
-      },
-      "event": [
-        {
-          "listen": "prerequest",
-          "script": {
-            "type": "text/javascript",
-            "exec": [
-              "pm.variables.set(\"authBody\", JSON.stringify({email: pm.variables.get(\"email\"), password: pm.variables.get(\"password\")}));"
-            ]
-          }
-        }
-      ]
+      }
     },
     {
       "name": "Current user",
@@ -197,14 +185,14 @@
             {
               "key": "name",
               "type": "text",
-              "value": "Example PDF",
-              "disabled": true
+              "value": "{{documentName}}",
+              "description": "Optional display name, up to 200 characters."
             },
             {
               "key": "allowDuplicateFilename",
               "type": "text",
-              "value": "true",
-              "disabled": true
+              "value": "false",
+              "description": "Set to true to allow different content with an existing filename."
             }
           ]
         }
@@ -353,8 +341,8 @@
             {
               "key": "name",
               "type": "text",
-              "value": "Example PDF",
-              "disabled": true
+              "value": "{{documentName}}",
+              "description": "Optional display name, up to 200 characters."
             }
           ]
         }
@@ -392,6 +380,142 @@
             "{{documentId}}"
           ]
         }
+      }
+    },
+    {
+      "name": "Create conversation",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Origin",
+            "value": "{{origin}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/conversations",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"title\": \"Travel questions\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (pm.response.code === 201) pm.collectionVariables.set('conversationId', pm.response.json().data.conversation.id);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "List conversations",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/api/conversations?page=1&limit=30"
+      }
+    },
+    {
+      "name": "Conversation details",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/api/conversations/{{conversationId}}"
+      }
+    },
+    {
+      "name": "Conversation messages",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/api/conversations/{{conversationId}}/messages?page=1&limit=30"
+      }
+    },
+    {
+      "name": "Ask across all documents",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Origin",
+            "value": "{{origin}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Accept",
+            "value": "text/event-stream"
+          }
+        ],
+        "url": "{{baseUrl}}/api/conversations/{{conversationId}}/messages",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"question\": \"What is the regional daily travel cap?\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "description": "Inspect the event stream through done or error. Answer and citations follow successful persistence."
+      }
+    },
+    {
+      "name": "Ask using selected documents",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Origin",
+            "value": "{{origin}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Accept",
+            "value": "text/event-stream"
+          }
+        ],
+        "url": "{{baseUrl}}/api/conversations/{{conversationId}}/messages",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"question\": \"What is the regional daily travel cap?\",\n  \"documentIds\": [\n    \"{{documentId}}\"\n  ]\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "description": "Requires a valid documentId. Inspect the event stream through done or error. Answer and citations follow successful persistence."
+      }
+    },
+    {
+      "name": "Delete conversation",
+      "request": {
+        "method": "DELETE",
+        "header": [
+          {
+            "key": "Origin",
+            "value": "{{origin}}"
+          }
+        ],
+        "url": "{{baseUrl}}/api/conversations/{{conversationId}}"
       }
     },
     {

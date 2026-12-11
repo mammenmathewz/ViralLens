@@ -13,7 +13,10 @@ import type { Users } from "./modules/auth/auth.repository.js";
 import { documentRoutes } from "./modules/documents/document.routes.js";
 import type { DocumentService } from "./modules/documents/document.service.js";
 
-export function createApp(users: Users, documents?: DocumentService) {
+import { ChatService } from "./modules/chat/chat.service.js";
+import { conversationRoutes } from "./modules/conversations/conversation.routes.js";
+
+export function createApp(users: Users, documents?: DocumentService, chat=new ChatService()) {
   const app = express();
   app.disable("x-powered-by");
   app.use(httpLogger, helmet(), cors({ origin: env.FRONTEND_URL, credentials: true }));
@@ -25,6 +28,7 @@ export function createApp(users: Users, documents?: DocumentService) {
   app.use(express.json({ limit: "32kb" }), cookieParser());
   app.get("/health", (_req, res) => { res.json({ status: "ok" }); });
   app.use("/api/auth", authRoutes(new AuthService(users)));
+  app.use("/api/conversations",conversationRoutes(chat));
   if (documents) app.use("/api/documents", documentRoutes(documents));
   app.use(() => { throw new AppError(404, "NOT_FOUND", "Route not found"); });
   app.use(handleError);

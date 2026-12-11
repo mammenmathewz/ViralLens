@@ -21,9 +21,10 @@ function fromEligible({ userId, documentIds }: Scope) {
     AND d."embeddingModel"=${env.OLLAMA_EMBEDDING_MODEL} ${selection}`;
 }
 export class RetrievalRepository {
+  constructor(private readonly db:Prisma.TransactionClient=prisma) {}
   async available({ userId, documentIds }: Scope) {
     if (documentIds !== undefined) {
-      const rows = await prisma.document.findMany({
+      const rows = await this.db.document.findMany({
         where: { userId, id: { in: documentIds } },
         select: { status: true, embeddingModel: true },
       });
@@ -47,7 +48,7 @@ export class RetrievalRepository {
         );
       return true;
     }
-    return !!(await prisma.document.findFirst({
+    return !!(await this.db.document.findFirst({
       where: {
         userId,
         status: "READY",
@@ -58,7 +59,7 @@ export class RetrievalRepository {
   }
   semantic(scope: Scope, embedding: number[]) {
     const distance = Prisma.sql`(c.embedding <=> ${JSON.stringify(embedding)}::vector)`;
-    return prisma.$queryRaw<
+    return this.db.$queryRaw<
       Candidate[]
     >`SELECT ${columns},1-${distance} AS "semanticSimilarity"
       ${fromEligible(scope)} ORDER BY ${distance},c.id LIMIT ${env.RETRIEVAL_VECTOR_TOP_K}`;
@@ -68,7 +69,7 @@ export class RetrievalRepository {
     // Expand plain terms into an OR query without accepting user tsquery operators.
     const words = Prisma.join(terms);
     const text = Prisma.sql`to_tsvector('simple',c.content)`;
-    return prisma.$queryRaw<Candidate[]>`WITH query AS (
+    return this.db.$queryRaw<Candidate[]>`WITH query AS (
         SELECT string_agg('(' || term::text || ')',' | ')::tsquery AS q
         FROM (SELECT plainto_tsquery('simple', word) AS term FROM unnest(ARRAY[${words}]::text[]) AS word) t
         WHERE numnode(term)>0
@@ -80,7 +81,7 @@ export class RetrievalRepository {
   }
   async current(scope: Scope, ids: string[]) {
     if (!ids.length) return [];
-    return prisma.$queryRaw<
+    return this.db.$queryRaw<
       Source[]
     >`SELECT ${columns} ${fromEligible(scope)} AND c.id IN (${uuidList(ids)})`;
   }

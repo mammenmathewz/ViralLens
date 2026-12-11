@@ -41,7 +41,7 @@ The local Compose database uses `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWO
 
 ## Current limitations
 
-The UI is a landing page. The API indexes uploaded PDFs and provides internal evidence retrieval for future chat integration. Compose starts PostgreSQL only.
+The UI is a landing page. The API indexes uploaded PDFs and answers questions through authenticated conversation and chat endpoints. Compose starts PostgreSQL only.
 
 ## Authentication
 
@@ -77,7 +77,7 @@ All routes below require the session cookie. Send the configured frontend Origin
 
 An identical checksum within one account returns 409 with the existing document metadata. A matching filename with different content returns 409 with the conflicting documents. Repeat POST with multipart field `allowDuplicateFilename=true` to keep both. Use PUT with a specific old ID to replace it. Filenames and checksums alone cannot establish whether different files are revisions of the same logical document.
 
-The API writes the validated file to a fresh, exclusive UUID path before starting a database transaction. A lock on the owner's user row serializes document mutations. The transaction checks conflicts, creates the new document and job, and, for replacement, marks the old document DELETING and cancels its job and lease. After commit the API removes the old PDF, then deletes conversations linked by a source or citation and deletes the document in a second transaction. Foreign keys cascade to dependent records. Future chat routes must block affected conversations while deletion is pending. An already authorized download may finish.
+The API writes the validated file to a fresh, exclusive UUID path before starting a database transaction. A lock on the owner's user row serializes document mutations. The transaction checks conflicts, creates the new document and job, and, for replacement, marks the old document DELETING and cancels its job and lease. After commit the API removes the old PDF, then deletes conversations linked by a source or citation and deletes the document in a second transaction. Foreign keys cascade to dependent records. Conversation and chat routes block affected conversations while deletion is pending. An already authorized download may finish.
 
 Storage and PostgreSQL commit independently. Ordinary conflicts discard the staged file. On startup, before listening, the API clears UUID temporary files, removes UUID originals without a matching database key and retries DELETING records. After a cleanup failure, list documents to find the accepted replacement and retry DELETE on the old ID. The API does not roll back to the outdated file. Recovery covers interrupted processes. Disk loss or independently restored files and database may require backup recovery. Never share the storage directories across live instances or point an existing storage root at a different database.
 
@@ -166,7 +166,7 @@ The model receives a system instruction followed by a JSON question and individu
 
 Qwen supplies only status and inline-cited prose. The service rejects malformed or unknown bracket labels, uncited nonempty lines, inconsistent abstentions and unexpected metadata. Each numeral in a line must occur with the same digits and precision in the cited material. IDs, document names and page ranges come from database-backed evidence. These checks do not establish entailment: a valid citation can accompany an incorrect paraphrase, unit or table row. A correct conversion from a spelled-out number to digits can also fail validation. Source boundaries and instructions reduce prompt-injection exposure without proving immunity.
 
-Before returning an answer the service rereads every supplied chunk under the authenticated owner, selection, READY state and active embedding model, including uncited context. A missing or changed source discards the whole draft. Phase 6 must repeat these checks under the document mutation lock in the message/source/citation persistence transaction. A document may change immediately after Phase 5's last read.
+Before returning an answer the service rereads every supplied chunk under the authenticated owner, selection, READY state and active embedding model, including uncited context. A missing or changed source discards the whole draft. Chat repeats these checks under the document mutation lock in the message/source/citation persistence transaction. A document may change immediately after Phase 5's last read.
 
 Run `npm test -w @virallens/api` for deterministic generation and provider tests. Enable `RUN_DOCUMENT_DB_TESTS=1` for PostgreSQL lifecycle tests and also `RUN_LIVE_OLLAMA=1` for local Qwen/BGE evaluation on synthetic PDFs. Evaluation records outcome, citation count and whether the expected synthetic fact or abstention was observed. Application logs contain timing, model, counts and status only.
 
@@ -177,3 +177,59 @@ In the six-case local Qwen evaluation, four outcomes met the fixture expectation
 ### Document integration tests
 
 In PowerShell, set `$env:RUN_DOCUMENT_DB_TESTS='1'` and run `npm test -w @virallens/api`. The suite uses temporary directories and creates a random disposable database on a PostgreSQL server with pgvector. It applies the committed migration SQL there and removes that database afterward. Set `TEST_POSTGRES_ADMIN_URL` to select a separate server, or it uses the connection settings from `DATABASE_URL`. The role needs database creation and extension installation privileges. Without the opt-in, the document integration suite is skipped.
+
+## Conversations and chat
+
+All six endpoints require the authentication cookie. State-changing requests also require the configured frontend `Origin`. The server derives ownership from the session. Another user's conversation and an unknown conversation both return 404.
+
+| Method | Path under `/api/conversations` | Request and result |
+| --- | --- | --- |
+| POST | collection root | Optional `{"title":"Travel questions"}`. Returns 201 with `data.conversation`. Default title is `New conversation`. |
+| GET | collection root | Returns `data.conversations`, newest update first, with an ID tie-breaker. |
+| GET | `/:conversationId` | Returns `data.conversation` and a page of chronological `data.messages`. |
+| GET | `/:conversationId/messages` | Same history view, including assistant status and ordered citations. |
+| POST | `/:conversationId/messages` | JSON `{"question":"What is the regional daily travel cap?"}`. Optional `documentIds` scopes the search to 1–64 selected document UUIDs. An empty or invalid selection is rejected. Returns SSE. |
+| DELETE | `/:conversationId` | Permanently deletes the conversation and dependent messages, citations and sources. Returns 204. |
+
+List and history reads accept `page` and `limit`, defaulting to 1 and 30, with at most 100 records per page. Titles are limited to 160 characters and retain their original value. History is for display. Each new question uses current document evidence independently, so restate the subject of a follow-up such as “What about the second one?”
+
+### Reading the stream
+
+Import the collection in `postman/ViralLens.postman_collection.json`, log in with the cookie jar enabled and send **Create conversation**. The collection saves the returned ID. Send either **Ask** request and inspect events until `done` or `error`. For curl, use the cookie jar from login and a conversation ID returned by the API. This example uses a POSIX shell.
+
+```sh
+curl -N -b cookies.txt \
+  -H 'Origin: http://localhost:3000' \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: text/event-stream' \
+  --data '{"question":"What is the regional daily travel cap?"}' \
+  "http://localhost:4000/api/conversations/$CONVERSATION_ID/messages"
+```
+
+A browser can use `fetch` with `method: "POST"`, `credentials: "include"`, and a streaming response reader. Each SSE frame has an event name and a JSON data line followed by a blank line. A colon-prefixed heartbeat comment may arrive during a long operation. Configure proxies to pass the stream through without buffering.
+
+| Event | Data and timing |
+| --- | --- |
+| `status` | `{"stage":"retrieving"}`, then `generating` and `validating` if evidence reached the model, then `persisting` for a validated answer or abstention. |
+| `answer` | Committed assistant `messageId`, `content` with numbered inline citations, and `answerStatus`. The complete answer arrives in one frame. |
+| `citations` | Ordered `citations`, with position, document ID/name, chunk ID, page range and excerpt. An abstention has an empty array. |
+| `done` | `conversationId` and assistant `messageId`. The server ends the stream. |
+| `error` | Safe `code` and `message`. Terminal. A scope change discards the draft and asks the client to refresh before retrying. |
+
+The API validates authentication, origin, payload, ownership and explicit document selection before opening the stream. Preflight errors use the normal HTTP JSON error envelope. After opening the stream, clients must inspect the terminal event. A 200 status alone does not indicate success. The stream reports processing progress and withholds raw model tokens and draft text throughout generation.
+
+### Persistence and lifecycle
+
+Generation runs outside PostgreSQL transactions. After validation, the chat service takes the same owner-row lock used for document replacement and deletion. In one transaction it checks the conversation, the original selection, and every supplied chunk's ID, document, owner, READY state and active embedding model. It then inserts the question, assistant response, source dependencies and citations and updates the conversation timestamp. Any failed write rolls back the pair. Provider failures produce a safe error with no persisted turn.
+
+A `MessageSource` links the assistant message to each distinct document supplied to the model, including uncited evidence and evidence supplied before a model abstention. A `Citation` links a referenced chunk in first-reference order. The backend converts source labels to numbered references and resolves document and page metadata from the eligible database rows. The excerpt shown live and in history is the first 240 Unicode code points of the chunk; it can differ from a sentence quoted in the answer.
+
+Lists and history hide a whole conversation while any consulted or cited document is ineligible. History reads use a consistent database snapshot. Document cleanup removes affected conversations through both dependency relationships. An in-flight answer cannot recreate a removed conversation. Commit establishes the consistency point. A document can be deleted between commit and network delivery, and deletion cannot erase content already received by a client.
+
+`CHAT_MAX_CONCURRENT` defaults to 2 active chat streams per API instance (range 1–16). Capacity exhaustion returns HTTP 429. Concurrent turns generate independently and appear in commit order, with each question immediately preceding its answer. A slow connection waits for drain; a disconnect cancels outstanding work where possible. If the connection closes after commit, the answer can still appear in history. Read history before retrying an ambiguous request. Automatic retry deduplication and stream replay are outside this protocol.
+
+### Chat verification
+
+Run `npm run typecheck`, `npm run build` and `npm test -w @virallens/api`. Set `RUN_DOCUMENT_DB_TESTS=1` to exercise transactional rollback, lifecycle races, cascades, history isolation and HTTP streaming in a disposable database. Also set `RUN_LIVE_OLLAMA=1` to exercise local embedding, PDF ingestion and Qwen generation through the authenticated chat endpoint. The SSE transport has a deterministic backpressure and disconnect test.
+
+The Phase 6 run passed workspace typechecking and the production build. The default suite passed 36 tests with one opt-in suite skipped. With both integration flags enabled, 62 tests passed with zero failures or skips. The live endpoint returned the regional 74.25 EUR cap with a citation to page 2 and persisted an abstention for the unsupported physics question. A second user received 404. Deleting the PDF removed the conversation and its source and citation records.
